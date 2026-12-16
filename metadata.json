@@ -1,0 +1,6 @@
+{
+  "name": "HadirQR",
+  "description": "Aplikasi web absensi berbasis scan QR Code dengan backend Firebase Firestore, manajemen peserta, generator kartu QR, dan rekap kehadiran real-time.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

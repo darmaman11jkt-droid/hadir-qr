@@ -1,0 +1,326 @@
+{
+  "entities": {
+    "Participant": {
+      "title": "Participant",
+      "description": "Data peserta atau karyawan yang terdaftar untuk absensi QR Code.",
+      "type": "object",
+      "properties": {
+        "employeeId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "ID unik peserta (contoh: EMP-001)"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Nama lengkap peserta"
+        },
+        "department": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Divisi, unit, atau departemen peserta"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["staff", "admin"],
+          "description": "Peran peserta"
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Status keaktifan peserta"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembuatan data peserta (server timestamp)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan terakhir data peserta (server timestamp)"
+        }
+      },
+      "required": ["employeeId", "name", "department", "role", "active", "createdAt", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Catatan kehadiran harian peserta dengan dokumen ID deterministik dateKey_employeeId.",
+      "type": "object",
+      "properties": {
+        "dateKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Tanggal lokal format YYYY-MM-DD"
+        },
+        "employeeId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "ID unik peserta yang melakukan absensi"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Nama peserta saat scan dilakukan"
+        },
+        "department": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Divisi peserta saat scan dilakukan"
+        },
+        "scanTime": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp waktu scan dari server"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Hadir", "Terlambat"],
+          "description": "Status kehadiran berdasarkan batas jam masuk"
+        },
+        "scannedBy": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Email operator atau admin yang memproses scan"
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9-]+$",
+          "description": "ID sesi acara saat scan dilakukan"
+        },
+        "eventName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Nama acara atau sesi saat scan dilakukan"
+        }
+      },
+      "required": ["dateKey", "employeeId", "name", "department", "scanTime", "status", "scannedBy"]
+    },
+    "AttendanceSettings": {
+      "title": "AttendanceSettings",
+      "description": "Pengaturan operasional absensi dan informasi acara (hari, tanggal, jam, nama acara).",
+      "type": "object",
+      "properties": {
+        "cutoffTime": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "description": "Batas jam masuk format HH:mm (contoh: 08:00)"
+        },
+        "cooldownSeconds": {
+          "type": "number",
+          "description": "Jeda cooldown antar scan dalam detik (1-15)"
+        },
+        "organizationName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Nama instansi atau organisasi pada kartu QR"
+        },
+        "eventName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Nama acara atau kegiatan absensi"
+        },
+        "eventDay": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Hari pelaksanaan acara (contoh: Senin)"
+        },
+        "eventDate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Tanggal pelaksanaan acara (contoh: 14 Desember 2026)"
+        },
+        "eventTime": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Jam pelaksanaan acara (contoh: 08:00 - 12:00 WIB)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan pengaturan (server timestamp)"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Email admin/operator yang mengubah pengaturan"
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9-]+$",
+          "description": "ID sesi aktif untuk memisahkan daftar hadir antar sesi"
+        }
+      },
+      "required": [
+        "cutoffTime",
+        "cooldownSeconds",
+        "organizationName",
+        "eventName",
+        "eventDay",
+        "eventDate",
+        "eventTime",
+        "updatedAt",
+        "updatedBy"
+      ]
+    },
+    "Operator": {
+      "title": "Operator",
+      "description": "Daftar petugas/operator terverifikasi yang diizinkan menjalankan scanner dan mengelola absensi.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Email Google terverifikasi milik operator (huruf kecil)"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Nama operator"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["operator", "admin"],
+          "description": "Tingkat akses operator"
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Status aktif operator"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu penambahan operator (server timestamp)"
+        }
+      },
+      "required": ["email", "name", "role", "active", "createdAt"]
+    },
+    "SavedEvent": {
+      "title": "SavedEvent",
+      "description": "Riwayat kegiatan atau acara absensi yang pernah disimpan untuk opsi cetak dan riwayat sesi.",
+      "type": "object",
+      "properties": {
+        "eventId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9-]+$",
+          "description": "ID unik kegiatan (sama dengan sessionId)"
+        },
+        "eventName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Nama kegiatan atau acara"
+        },
+        "eventDay": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Hari pelaksanaan kegiatan"
+        },
+        "eventDate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Tanggal pelaksanaan kegiatan"
+        },
+        "eventTime": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Jam pelaksanaan kegiatan"
+        },
+        "cutoffTime": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "description": "Batas jam masuk untuk kegiatan ini"
+        },
+        "dateKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Tanggal lokal YYYY-MM-DD saat kegiatan disimpan"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembuatan kegiatan (server timestamp)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan terakhir kegiatan (server timestamp)"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Email operator/admin yang menyimpan kegiatan"
+        }
+      },
+      "required": [
+        "eventId",
+        "eventName",
+        "eventDay",
+        "eventDate",
+        "eventTime",
+        "cutoffTime",
+        "dateKey",
+        "createdAt",
+        "updatedAt",
+        "createdBy"
+      ]
+    }
+  },
+  "firestore": {
+    "/participants/{employeeId}": {
+      "schema": { "$ref": "#/entities/Participant" },
+      "description": "Master data peserta/karyawan dengan document ID sama dengan employeeId"
+    },
+    "/attendance/{attendanceId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Log absensi harian dengan document ID deterministik ${dateKey}_${employeeId}"
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AttendanceSettings" },
+      "description": "Dokumen konfigurasi absensi dan detail acara (dokumen utama: attendance_config)"
+    },
+    "/operators/{operatorEmail}": {
+      "schema": { "$ref": "#/entities/Operator" },
+      "description": "Akses petugas/operator scanner yang diizinkan admin"
+    },
+    "/events/{eventId}": {
+      "schema": { "$ref": "#/entities/SavedEvent" },
+      "description": "Daftar kegiatan yang pernah disimpan untuk dropdown pada menu cetak"
+    }
+  }
+}

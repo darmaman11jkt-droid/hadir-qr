@@ -1,0 +1,305 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive & Auth Helpers ---
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true && request.auth.token.email != null;
+    }
+
+    function userEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() && userEmailLower() == 'darmaman11jkt@gmail.com';
+    }
+
+    function operatorDocPath(emailKey) {
+      return /databases/$(database)/documents/operators/$(emailKey);
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isSignedIn() &&
+        exists(operatorDocPath(userEmailLower())) &&
+        get(operatorDocPath(userEmailLower())).data.active == true &&
+        get(operatorDocPath(userEmailLower())).data.role == 'admin'
+      );
+    }
+
+    function isOperator() {
+      return isBootstrappedAdmin() || (
+        isSignedIn() &&
+        exists(operatorDocPath(userEmailLower())) &&
+        get(operatorDocPath(userEmailLower())).data.active == true
+      );
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidEmployeeId(id) {
+      return id is string && id.size() >= 2 && id.size() <= 32 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidSessionId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 40 && id.matches('^[a-zA-Z0-9-]+$');
+    }
+
+    function isValidDateKey(dateKey) {
+      return dateKey is string && dateKey.size() == 10 && dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidAttendanceId(id) {
+      return id is string && id.size() >= 13 && id.size() <= 96 && id.matches('^\\d{4}-\\d{2}-\\d{2}_[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidEmailKey(id) {
+      return id is string && id.size() >= 3 && id.size() <= 120 && id.matches('^[a-z0-9_.+-]+@[a-z0-9-]+\\.[a-z0-9-.]+$');
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidParticipant(data) {
+      return data.keys().hasAll(['employeeId', 'name', 'department', 'role', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['employeeId', 'name', 'department', 'role', 'active', 'createdAt', 'updatedAt'])
+        && isValidEmployeeId(data.employeeId)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.department is string && data.department.size() >= 1 && data.department.size() <= 64
+        && data.role in ['staff', 'admin']
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttendance(data) {
+      return data.keys().hasAll(['dateKey', 'employeeId', 'name', 'department', 'scanTime', 'status', 'scannedBy'])
+        && data.keys().hasOnly(['dateKey', 'employeeId', 'name', 'department', 'scanTime', 'status', 'scannedBy', 'sessionId', 'eventName'])
+        && isValidDateKey(data.dateKey)
+        && isValidEmployeeId(data.employeeId)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.department is string && data.department.size() >= 1 && data.department.size() <= 64
+        && data.scanTime is timestamp
+        && data.status in ['Hadir', 'Terlambat']
+        && data.scannedBy is string && data.scannedBy.size() >= 3 && data.scannedBy.size() <= 120
+        && (!('sessionId' in data) || isValidSessionId(data.sessionId))
+        && (!('eventName' in data) || (data.eventName is string && data.eventName.size() >= 1 && data.eventName.size() <= 120));
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll([
+          'cutoffTime',
+          'cooldownSeconds',
+          'organizationName',
+          'eventName',
+          'eventDay',
+          'eventDate',
+          'eventTime',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && data.keys().hasOnly([
+          'cutoffTime',
+          'cooldownSeconds',
+          'organizationName',
+          'eventName',
+          'eventDay',
+          'eventDate',
+          'eventTime',
+          'sessionId',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && data.cutoffTime is string && data.cutoffTime.size() == 5 && data.cutoffTime.matches('^([01]\\d|2[0-3]):[0-5]\\d$')
+        && data.cooldownSeconds is number && data.cooldownSeconds >= 1 && data.cooldownSeconds <= 15
+        && data.organizationName is string && data.organizationName.size() >= 1 && data.organizationName.size() <= 100
+        && data.eventName is string && data.eventName.size() >= 1 && data.eventName.size() <= 120
+        && data.eventDay is string && data.eventDay.size() >= 1 && data.eventDay.size() <= 40
+        && data.eventDate is string && data.eventDate.size() >= 1 && data.eventDate.size() <= 40
+        && data.eventTime is string && data.eventTime.size() >= 1 && data.eventTime.size() <= 40
+        && (!('sessionId' in data) || isValidSessionId(data.sessionId))
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() >= 3 && data.updatedBy.size() <= 120;
+    }
+
+    function isValidOperator(data) {
+      return data.keys().hasAll(['email', 'name', 'role', 'active', 'createdAt'])
+        && data.keys().hasOnly(['email', 'name', 'role', 'active', 'createdAt'])
+        && isValidEmailKey(data.email)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.role in ['operator', 'admin']
+        && data.active is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSavedEvent(data) {
+      return data.keys().hasAll([
+          'eventId',
+          'eventName',
+          'eventDay',
+          'eventDate',
+          'eventTime',
+          'cutoffTime',
+          'dateKey',
+          'createdAt',
+          'updatedAt',
+          'createdBy'
+        ])
+        && data.keys().hasOnly([
+          'eventId',
+          'eventName',
+          'eventDay',
+          'eventDate',
+          'eventTime',
+          'cutoffTime',
+          'dateKey',
+          'createdAt',
+          'updatedAt',
+          'createdBy'
+        ])
+        && isValidSessionId(data.eventId)
+        && data.eventName is string && data.eventName.size() >= 1 && data.eventName.size() <= 120
+        && data.eventDay is string && data.eventDay.size() >= 1 && data.eventDay.size() <= 40
+        && data.eventDate is string && data.eventDate.size() >= 1 && data.eventDate.size() <= 40
+        && data.eventTime is string && data.eventTime.size() >= 1 && data.eventTime.size() <= 40
+        && data.cutoffTime is string && data.cutoffTime.size() == 5 && data.cutoffTime.matches('^([01]\\d|2[0-3]):[0-5]\\d$')
+        && isValidDateKey(data.dateKey)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.createdBy is string && data.createdBy.size() >= 3 && data.createdBy.size() <= 120;
+    }
+
+    // --- Collection: participants ---
+    match /participants/{employeeId} {
+      allow get: if isOperator() && isValidEmployeeId(employeeId);
+      allow list: if isOperator();
+      allow create: if isOperator()
+        && isValidEmployeeId(employeeId)
+        && isValidParticipant(incoming())
+        && incoming().employeeId == employeeId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOperator()
+        && isValidEmployeeId(employeeId)
+        && isValidParticipant(incoming())
+        && incoming().employeeId == existing().employeeId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'department', 'role', 'active', 'updatedAt']);
+      allow delete: if isAdmin() && isValidEmployeeId(employeeId);
+    }
+
+    // --- Collection: attendance ---
+    match /attendance/{attendanceId} {
+      allow get: if isOperator() && isValidAttendanceId(attendanceId);
+      allow list: if isOperator();
+      allow create: if isOperator()
+        && isValidAttendanceId(attendanceId)
+        && isValidAttendance(incoming())
+        && (
+          (!('sessionId' in incoming()) && attendanceId == (incoming().dateKey + '_' + incoming().employeeId))
+          || ('sessionId' in incoming() && incoming().sessionId == 'default' && attendanceId == (incoming().dateKey + '_' + incoming().employeeId))
+          || ('sessionId' in incoming() && incoming().sessionId != 'default' && attendanceId == (incoming().dateKey + '_' + incoming().sessionId + '_' + incoming().employeeId))
+        )
+        && incoming().scanTime == request.time
+        && incoming().scannedBy == request.auth.token.email
+        && exists(/databases/$(database)/documents/participants/$(incoming().employeeId))
+        && get(/databases/$(database)/documents/participants/$(incoming().employeeId)).data.active == true;
+      allow update: if isAdmin()
+        && isValidAttendanceId(attendanceId)
+        && isValidAttendance(incoming())
+        && incoming().dateKey == existing().dateKey
+        && incoming().employeeId == existing().employeeId
+        && incoming().scanTime == existing().scanTime
+        && incoming().scannedBy == existing().scannedBy
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'name', 'department']);
+      allow delete: if isAdmin() && isValidAttendanceId(attendanceId);
+    }
+
+    // --- Collection: settings ---
+    match /settings/{settingId} {
+      allow get: if isOperator() && settingId == 'attendance_config';
+      allow list: if false;
+      allow create: if isOperator()
+        && settingId == 'attendance_config'
+        && isValidSettings(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.token.email;
+      allow update: if isOperator()
+        && settingId == 'attendance_config'
+        && isValidSettings(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.token.email
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'cutoffTime',
+          'cooldownSeconds',
+          'organizationName',
+          'eventName',
+          'eventDay',
+          'eventDate',
+          'eventTime',
+          'sessionId',
+          'updatedAt',
+          'updatedBy'
+        ]);
+      allow delete: if false;
+    }
+
+    // --- Collection: events ---
+    match /events/{eventId} {
+      allow get: if isOperator() && isValidSessionId(eventId);
+      allow list: if isOperator();
+      allow create: if isOperator()
+        && isValidSessionId(eventId)
+        && isValidSavedEvent(incoming())
+        && incoming().eventId == eventId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.token.email;
+      allow update: if isOperator()
+        && isValidSessionId(eventId)
+        && isValidSavedEvent(incoming())
+        && incoming().eventId == existing().eventId
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'eventName',
+          'eventDay',
+          'eventDate',
+          'eventTime',
+          'cutoffTime',
+          'dateKey',
+          'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidSessionId(eventId);
+    }
+
+    // --- Collection: operators ---
+    match /operators/{operatorEmail} {
+      allow get: if isSignedIn() && isValidEmailKey(operatorEmail) && (userEmailLower() == operatorEmail || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidEmailKey(operatorEmail)
+        && isValidOperator(incoming())
+        && incoming().email == operatorEmail
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidEmailKey(operatorEmail)
+        && isValidOperator(incoming())
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active']);
+      allow delete: if isAdmin() && isValidEmailKey(operatorEmail);
+    }
+  }
+}
