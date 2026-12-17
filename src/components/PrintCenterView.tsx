@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Calendar,
   ClipboardCheck,
   Edit3,
@@ -32,6 +35,7 @@ import {
   exportParticipantsPdf,
   exportQrCardsPdf,
 } from '../utils/documentExports';
+import { ExportDropdown } from './ExportDropdown';
 
 export type PrintCenterMode = 'roster' | 'attendance' | 'qr';
 
@@ -73,6 +77,10 @@ export const PrintCenterView: React.FC<PrintCenterViewProps> = ({
   const [attendanceStatusFilter, setAttendanceStatusFilter] = useState<
     'ALL' | 'Hadir' | 'Terlambat' | 'Belum Hadir'
   >('ALL');
+  const [attendanceSortBy, setAttendanceSortBy] = useState<
+    'employeeId' | 'name' | 'scanTime'
+  >('employeeId');
+  const [attendanceSortDir, setAttendanceSortDir] = useState<'asc' | 'desc'>('asc');
   const [includeSignatureCol, setIncludeSignatureCol] = useState(true);
   const [showEventName, setShowEventName] = useState(true);
   const [selectedEventId, setSelectedEventId] = useState<string>(activeSessionId);
@@ -311,9 +319,19 @@ export const PrintCenterView: React.FC<PrintCenterViewProps> = ({
     return rows.sort((a, b) => a.employeeId.localeCompare(b.employeeId, 'id'));
   }, [participants, sessionScopedAttendance]);
 
+  const scanTimeMsByEmployeeId = useMemo(() => {
+    const map = new Map<string, number>();
+    sessionScopedAttendance.forEach((rec) => {
+      if (rec.scanTime) {
+        map.set(rec.employeeId, rec.scanTime.toMillis());
+      }
+    });
+    return map;
+  }, [sessionScopedAttendance]);
+
   const filteredAttendanceRows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return attendanceRows.filter((row) => {
+    const filtered = attendanceRows.filter((row) => {
       if (attendanceStatusFilter !== 'ALL' && row.status !== attendanceStatusFilter) {
         return false;
       }
@@ -328,7 +346,50 @@ export const PrintCenterView: React.FC<PrintCenterViewProps> = ({
       }
       return true;
     });
-  }, [attendanceRows, attendanceStatusFilter, deptFilter, search]);
+
+    const dir = attendanceSortDir === 'asc' ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      if (attendanceSortBy === 'name') {
+        const nameCmp = a.name.localeCompare(b.name, 'id', { sensitivity: 'base' });
+        if (nameCmp !== 0) return nameCmp * dir;
+        return a.employeeId.localeCompare(b.employeeId, 'id', {
+          numeric: true,
+          sensitivity: 'base',
+        });
+      }
+
+      if (attendanceSortBy === 'scanTime') {
+        const timeA = scanTimeMsByEmployeeId.get(a.employeeId);
+        const timeB = scanTimeMsByEmployeeId.get(b.employeeId);
+        const hasA = timeA !== undefined;
+        const hasB = timeB !== undefined;
+        // Peserta yang belum scan tetap dikelompokkan di bagian bawah
+        if (hasA !== hasB) return hasA ? -1 : 1;
+        if (hasA && hasB && timeA !== timeB) {
+          return (timeA - timeB) * dir;
+        }
+        return a.employeeId.localeCompare(b.employeeId, 'id', {
+          numeric: true,
+          sensitivity: 'base',
+        });
+      }
+
+      return (
+        a.employeeId.localeCompare(b.employeeId, 'id', {
+          numeric: true,
+          sensitivity: 'base',
+        }) * dir
+      );
+    });
+  }, [
+    attendanceRows,
+    attendanceStatusFilter,
+    deptFilter,
+    search,
+    attendanceSortBy,
+    attendanceSortDir,
+    scanTimeMsByEmployeeId,
+  ]);
 
   const attendanceSummary = useMemo(() => {
     const hadir = filteredAttendanceRows.filter((r) => r.status === 'Hadir').length;
@@ -421,12 +482,12 @@ export const PrintCenterView: React.FC<PrintCenterViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Header & Aksi Utama (disembunyikan saat print) */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800 no-print">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-slate-200/80 dark:border-slate-800/80 no-print">
         <div>
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
             {settings.eventName} · {settings.eventDay}, {settings.eventDate} · {settings.eventTime}
           </p>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 mt-1">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white mt-1 text-balance">
             Pusat Cetak & Ekspor Dokumen
           </h1>
         </div>
@@ -435,39 +496,44 @@ export const PrintCenterView: React.FC<PrintCenterViewProps> = ({
           <button
             type="button"
             onClick={onOpenEventEditor}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors whitespace-nowrap shrink-0 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
           >
-            <Edit3 className="w-4 h-4" />
-            Edit Hari, Tanggal, Jam & Acara
+            <Edit3 className="w-3.5 h-3.5 text-slate-400" />
+            Edit Acara & Jadwal
           </button>
 
-          <button
-            type="button"
-            disabled={activeRowCount === 0}
-            onClick={handleExportExcel}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-emerald-600 text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-          >
-            <FileSpreadsheet className="w-4 h-4" />
-            Excel (.xlsx)
-          </button>
-
-          <button
-            type="button"
+          <ExportDropdown
+            label={exportingPdf ? 'Membuat PDF...' : 'Unduh'}
             disabled={activeRowCount === 0 || exportingPdf}
-            onClick={() => void handleExportPdf()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-rose-600 text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-          >
-            <FileText className="w-4 h-4" />
-            {exportingPdf ? 'Membuat PDF...' : 'PDF (.pdf)'}
-          </button>
+            items={[
+              ...(printMode !== 'qr'
+                ? [
+                    {
+                      id: 'excel',
+                      label: 'Excel (.xlsx)',
+                      disabled: activeRowCount === 0,
+                      icon: <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
+                      onClick: handleExportExcel,
+                    },
+                  ]
+                : []),
+              {
+                id: 'pdf',
+                label: 'PDF (.pdf)',
+                disabled: activeRowCount === 0 || exportingPdf,
+                icon: <FileText className="w-4 h-4 text-rose-600 dark:text-rose-400" />,
+                onClick: () => void handleExportPdf(),
+              },
+            ]}
+          />
 
           <button
             type="button"
             disabled={activeRowCount === 0 || (printMode === 'qr' && generatingQr)}
             onClick={() => window.print()}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 text-white transition-colors whitespace-nowrap shrink-0 shadow-xs"
           >
-            <Printer className="w-4 h-4" />
+            <Printer className="w-3.5 h-3.5" />
             {printMode === 'roster'
               ? 'Cetak Daftar Peserta'
               : printMode === 'attendance'
@@ -478,7 +544,7 @@ export const PrintCenterView: React.FC<PrintCenterViewProps> = ({
       </div>
 
       {/* Bilah Kontrol & Filter (disembunyikan saat print) */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-4 no-print">
+      <div className="bg-white dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] no-print">
         <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg self-start w-fit">
           <button
             type="button"
@@ -592,21 +658,77 @@ export const PrintCenterView: React.FC<PrintCenterViewProps> = ({
           </select>
 
           {printMode === 'attendance' && (
-            <select
-              aria-label="Filter Status Kehadiran"
-              value={attendanceStatusFilter}
-              onChange={(e) =>
-                setAttendanceStatusFilter(
-                  e.target.value as 'ALL' | 'Hadir' | 'Terlambat' | 'Belum Hadir'
-                )
-              }
-              className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200"
-            >
-              <option value="ALL">Semua Status</option>
-              <option value="Hadir">Hadir</option>
-              <option value="Terlambat">Terlambat</option>
-              <option value="Belum Hadir">Belum Hadir</option>
-            </select>
+            <>
+              <select
+                aria-label="Filter Status Kehadiran"
+                value={attendanceStatusFilter}
+                onChange={(e) =>
+                  setAttendanceStatusFilter(
+                    e.target.value as 'ALL' | 'Hadir' | 'Terlambat' | 'Belum Hadir'
+                  )
+                }
+                className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200"
+              >
+                <option value="ALL">Semua Status</option>
+                <option value="Hadir">Hadir</option>
+                <option value="Terlambat">Terlambat</option>
+                <option value="Belum Hadir">Belum Hadir</option>
+              </select>
+
+              <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 overflow-hidden">
+                <div className="flex items-center gap-1.5 pl-2.5 pr-1.5 py-2">
+                  <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400 shrink-0">
+                    Urutkan:
+                  </span>
+                  <select
+                    aria-label="Urutkan Daftar Hadir"
+                    value={attendanceSortBy}
+                    onChange={(e) =>
+                      setAttendanceSortBy(
+                        e.target.value as 'employeeId' | 'name' | 'scanTime'
+                      )
+                    }
+                    className="text-xs font-medium bg-transparent text-slate-800 dark:text-slate-200 focus:outline-none pr-1"
+                  >
+                    <option value="employeeId">ID Peserta</option>
+                    <option value="name">Nama Lengkap</option>
+                    <option value="scanTime">Jam Scan Hadir</option>
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setAttendanceSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'))
+                  }
+                  title={
+                    attendanceSortBy === 'scanTime'
+                      ? attendanceSortDir === 'asc'
+                        ? 'Urutan: Terawal ke Terbaru'
+                        : 'Urutan: Terbaru ke Terawal'
+                      : attendanceSortDir === 'asc'
+                      ? 'Urutan: Menaik (A–Z)'
+                      : 'Urutan: Menurun (Z–A)'
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-2 text-[11px] font-semibold border-l border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors whitespace-nowrap shrink-0"
+                >
+                  {attendanceSortDir === 'asc' ? (
+                    <ArrowUp className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                  ) : (
+                    <ArrowDown className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                  )}
+                  <span>
+                    {attendanceSortBy === 'scanTime'
+                      ? attendanceSortDir === 'asc'
+                        ? 'Terawal'
+                        : 'Terbaru'
+                      : attendanceSortDir === 'asc'
+                      ? 'A–Z'
+                      : 'Z–A'}
+                  </span>
+                </button>
+              </div>
+            </>
           )}
 
           {printMode !== 'attendance' && (
@@ -702,7 +824,7 @@ export const PrintCenterView: React.FC<PrintCenterViewProps> = ({
       </div>
 
       {/* Area Dokumen Siap Cetak */}
-      <div className="bg-white text-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-8">
+      <div className="bg-white text-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-6 sm:p-10 shadow-[0_8px_30px_rgb(15,23,42,0.04)]">
         {/* Kop Dokumen */}
         <div className="border-b-2 border-slate-900 pb-4 mb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div>

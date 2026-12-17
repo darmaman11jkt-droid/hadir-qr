@@ -41,6 +41,7 @@ import {
   validateParticipantInput,
 } from '../utils/dateAndAudio';
 import { exportParticipantsPdf } from '../utils/documentExports';
+import { ExportDropdown } from './ExportDropdown';
 import { QrCardModal } from './QrCardModal';
 
 interface ParticipantsViewProps {
@@ -327,12 +328,12 @@ export const ParticipantsView: React.FC<ParticipantsViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800 no-print">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 border-b border-slate-200/80 dark:border-slate-800/80 no-print">
         <div>
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400 font-mono tabular-nums">
             {participants.length} Terdaftar · {activeTotal} Aktif · {participants.length - activeTotal} Nonaktif
           </p>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 mt-1">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white mt-1 text-balance">
             Manajemen Peserta & Kartu QR
           </h1>
         </div>
@@ -343,72 +344,74 @@ export const ParticipantsView: React.FC<ParticipantsViewProps> = ({
               type="button"
               disabled={seeding}
               onClick={() => void handleSeedSamples()}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors whitespace-nowrap shrink-0 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
             >
-              <Sparkles className="w-4 h-4" />
+              <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
               {seeding ? 'Mengisi...' : 'Isi 8 Data Contoh'}
             </button>
           )}
-          <button
-            type="button"
-            disabled={filtered.length === 0}
-            onClick={() => exportParticipantsExcel(filtered, settings, settings.eventName)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-emerald-600 text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-          >
-            <FileSpreadsheet className="w-4 h-4" />
-            Excel (.xlsx)
-          </button>
-          <button
-            type="button"
-            disabled={filtered.length === 0}
-            onClick={() => exportParticipantsPdf(filtered, settings, settings.eventName)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-rose-600 text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-          >
-            <FileText className="w-4 h-4" />
-            PDF (.pdf)
-          </button>
-          <button
-            type="button"
-            disabled={filtered.length === 0}
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-          >
-            <Printer className="w-4 h-4" />
-            Cetak
-          </button>
-          <button
-            type="button"
-            disabled={activeTotal === 0}
-            onClick={() => onNavigatePrint('qr')}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-          >
-            <QrCode className="w-4 h-4" />
-            Cetak QR
-          </button>
+
+          <ExportDropdown
+            label="Ekspor / Cetak"
+            disabled={filtered.length === 0 && activeTotal === 0}
+            items={[
+              {
+                id: 'excel',
+                label: 'Ekspor Excel (.xlsx)',
+                disabled: filtered.length === 0,
+                icon: <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
+                onClick: () => exportParticipantsExcel(filtered, settings, settings.eventName),
+              },
+              {
+                id: 'pdf',
+                label: 'Ekspor PDF (.pdf)',
+                disabled: filtered.length === 0,
+                icon: <FileText className="w-4 h-4 text-rose-600 dark:text-rose-400" />,
+                onClick: () => exportParticipantsPdf(filtered, settings, settings.eventName),
+              },
+              {
+                id: 'print',
+                label: 'Cetak Daftar Peserta',
+                disabled: filtered.length === 0,
+                icon: <Printer className="w-4 h-4 text-slate-500 dark:text-slate-400" />,
+                onClick: () => window.print(),
+              },
+              {
+                id: 'qr',
+                label: 'Cetak Kartu QR',
+                sublabel: 'Masuk ke pratinjau kartu',
+                disabled: activeTotal === 0,
+                icon: <QrCode className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
+                onClick: () => onNavigatePrint('qr'),
+              },
+            ]}
+          />
+
           <button
             type="button"
             onClick={() => {
               setImportFeedback(null);
               setImportOpen(true);
             }}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors whitespace-nowrap shrink-0 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
           >
-            <FileSpreadsheet className="w-4 h-4" />
-            Import Excel / CSV
+            <FileSpreadsheet className="w-3.5 h-3.5 text-slate-400" />
+            Import
           </button>
+
           <button
             type="button"
             onClick={openCreateModal}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors whitespace-nowrap shrink-0 shadow-xs"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-3.5 h-3.5" />
             Tambah Peserta
           </button>
         </div>
       </div>
 
       {actionMessage && (
-        <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-xs font-medium text-emerald-800 dark:text-emerald-200 no-print">
+        <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/35 border border-emerald-200/80 dark:border-emerald-800/60 text-xs font-medium text-emerald-800 dark:text-emerald-200 no-print">
           <span>{actionMessage}</span>
           <button
             type="button"
@@ -421,7 +424,7 @@ export const ParticipantsView: React.FC<ParticipantsViewProps> = ({
       )}
 
       {/* Filter & Pencarian */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-4 no-print">
+      <div className="bg-white dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] no-print">
         <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
           <div className="relative flex-1 max-w-md">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />

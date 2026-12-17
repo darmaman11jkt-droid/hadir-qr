@@ -11,10 +11,14 @@ import {
   Printer,
   RefreshCw,
   Search,
+  Trash2,
   UserCheck,
   X,
 } from 'lucide-react';
-import { fetchMonthlyAttendance } from '../services/attendanceService';
+import {
+  deleteAttendanceRecord,
+  fetchMonthlyAttendance,
+} from '../services/attendanceService';
 import {
   AttendanceRecord,
   AttendanceSettings,
@@ -31,6 +35,7 @@ import {
   MonthlyParticipantSummary,
 } from '../utils/dateAndAudio';
 import { exportMonthlyRecapPdf } from '../utils/documentExports';
+import { ExportDropdown } from './ExportDropdown';
 
 interface MonthlyRecapPanelProps {
   participants: Participant[];
@@ -55,7 +60,10 @@ export const MonthlyRecapPanel: React.FC<MonthlyRecapPanelProps> = ({
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState('ALL');
   const [page, setPage] = useState(1);
-  const [detailTarget, setDetailTarget] = useState<MonthlyParticipantSummary | null>(null);
+  const [detailEmployeeId, setDetailEmployeeId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteFeedback, setDeleteFeedback] = useState<string | null>(null);
 
   const loadMonthData = useCallback(async (monthKey: string) => {
     setLoading(true);
@@ -152,6 +160,7 @@ export const MonthlyRecapPanel: React.FC<MonthlyRecapPanelProps> = ({
           if (r.status === 'Hadir') onTimeCount += 1;
           else lateCount += 1;
           return {
+            id: r.id,
             dateKey: r.dateKey,
             scanTimeText: r.scanTime ? formatTimeWib(r.scanTime.toDate()) : '-',
             status: r.status,
@@ -203,6 +212,14 @@ export const MonthlyRecapPanel: React.FC<MonthlyRecapPanelProps> = ({
     return rows.sort((a, b) => a.employeeId.localeCompare(b.employeeId, 'id'));
   }, [participants, monthlyRecords, activeDaysCount]);
 
+  const detailTarget = useMemo(
+    () =>
+      detailEmployeeId
+        ? participantSummaries.find((s) => s.employeeId === detailEmployeeId) ?? null
+        : null,
+    [detailEmployeeId, participantSummaries]
+  );
+
   const departments = useMemo(() => {
     const set = new Set<string>();
     participantSummaries.forEach((p) => {
@@ -252,16 +269,16 @@ export const MonthlyRecapPanel: React.FC<MonthlyRecapPanelProps> = ({
   return (
     <div className="space-y-6">
       {/* Toolbar Rekap Bulanan */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 no-print">
+      <div className="bg-white dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] no-print">
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-1.5">
+          <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-1.5">
             <CalendarDays className="w-4 h-4 text-slate-400 shrink-0" />
             <input
               type="month"
               aria-label="Pilih Bulan Rekap"
               value={selectedMonth}
               onChange={(e) => e.target.value && setSelectedMonth(e.target.value)}
-              className="text-xs font-mono bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none"
+              className="text-xs font-mono font-medium bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none"
             />
           </div>
 
@@ -269,7 +286,7 @@ export const MonthlyRecapPanel: React.FC<MonthlyRecapPanelProps> = ({
             type="button"
             disabled={loading}
             onClick={() => void loadMonthData(selectedMonth)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             Muat Ulang
@@ -277,66 +294,58 @@ export const MonthlyRecapPanel: React.FC<MonthlyRecapPanelProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
+          <ExportDropdown
+            label="Unduh"
             disabled={loading || filteredSummaries.length === 0}
-            onClick={() =>
-              exportMonthlyRecapExcel(
-                filteredSummaries,
-                dailySummaries,
-                selectedMonth,
-                settings,
-                activeParticipants.length
-              )
-            }
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-emerald-600 text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-          >
-            <FileSpreadsheet className="w-4 h-4" />
-            Excel (.xlsx)
-          </button>
-
-          <button
-            type="button"
-            disabled={loading || filteredSummaries.length === 0}
-            onClick={() =>
-              exportMonthlyRecapPdf(
-                filteredSummaries,
-                dailySummaries,
-                selectedMonth,
-                settings,
-                activeParticipants.length
-              )
-            }
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-          >
-            <FileText className="w-4 h-4" />
-            PDF (.pdf)
-          </button>
+            items={[
+              {
+                id: 'excel',
+                label: 'Excel (.xlsx)',
+                icon: <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
+                onClick: () =>
+                  exportMonthlyRecapExcel(
+                    filteredSummaries,
+                    dailySummaries,
+                    selectedMonth,
+                    settings,
+                    activeParticipants.length
+                  ),
+              },
+              {
+                id: 'pdf',
+                label: 'PDF (.pdf)',
+                icon: <FileText className="w-4 h-4 text-rose-600 dark:text-rose-400" />,
+                onClick: () =>
+                  exportMonthlyRecapPdf(
+                    filteredSummaries,
+                    dailySummaries,
+                    selectedMonth,
+                    settings,
+                    activeParticipants.length
+                  ),
+              },
+              {
+                id: 'csv',
+                label: 'CSV (.csv)',
+                icon: <Download className="w-4 h-4 text-slate-500 dark:text-slate-400" />,
+                onClick: () =>
+                  exportMonthlyRecapCsv(
+                    filteredSummaries,
+                    selectedMonth,
+                    activeDaysCount
+                  ),
+              },
+            ]}
+          />
 
           <button
             type="button"
             disabled={loading || filteredSummaries.length === 0}
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 text-white transition-colors whitespace-nowrap shrink-0 shadow-xs"
           >
-            <Printer className="w-4 h-4" />
+            <Printer className="w-3.5 h-3.5" />
             Cetak
-          </button>
-
-          <button
-            type="button"
-            disabled={loading || filteredSummaries.length === 0}
-            onClick={() =>
-              exportMonthlyRecapCsv(
-                filteredSummaries,
-                selectedMonth,
-                activeDaysCount
-              )
-            }
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-          >
-            <Download className="w-4 h-4" />
-            CSV
           </button>
         </div>
       </div>
@@ -354,14 +363,14 @@ export const MonthlyRecapPanel: React.FC<MonthlyRecapPanelProps> = ({
         </div>
       )}
 
-      {/* 4 Kartu KPI Bulanan */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 no-print">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+      {/* Strip 4 Metrik Bulanan */}
+      <div className="bg-white dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-2xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-100 dark:divide-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.03)] no-print">
+        <div className="p-5 sm:p-6">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
             <span>Hari Aktif Tercatat</span>
             <CalendarDays className="w-4 h-4 text-slate-400" />
           </div>
-          <div className="text-3xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-2">
+          <div className="text-3xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-2">
             {activeDaysCount}
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 capitalize">
@@ -369,7 +378,7 @@ export const MonthlyRecapPanel: React.FC<MonthlyRecapPanelProps> = ({
           </p>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+        <div className="p-5 sm:p-6">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
             <span>Total Kehadiran (Scan)</span>
             <UserCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
@@ -382,7 +391,7 @@ export const MonthlyRecapPanel: React.FC<MonthlyRecapPanelProps> = ({
           </p>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+        <div className="p-5 sm:p-6">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
             <span>Rata-rata Hadir / Hari</span>
             <UserCheck className="w-4 h-4 text-sky-600 dark:text-sky-400" />
@@ -395,7 +404,7 @@ export const MonthlyRecapPanel: React.FC<MonthlyRecapPanelProps> = ({
           </p>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+        <div className="p-5 sm:p-6">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
             <span>Total Terlambat</span>
             <Clock className="w-4 h-4 text-amber-600 dark:text-amber-400" />
@@ -411,7 +420,7 @@ export const MonthlyRecapPanel: React.FC<MonthlyRecapPanelProps> = ({
 
       {/* Ringkasan Per Tanggal di Bulan Terpilih */}
       {dailySummaries.length > 0 && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3 no-print">
+        <div className="bg-white dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 space-y-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] no-print">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               Ringkasan Harian · {formatMonthLabel(selectedMonth)}
@@ -427,7 +436,7 @@ export const MonthlyRecapPanel: React.FC<MonthlyRecapPanelProps> = ({
                 key={d.dateKey}
                 type="button"
                 onClick={() => onSelectDate(d.dateKey)}
-                className="text-left p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 hover:border-emerald-500 dark:hover:border-emerald-500 transition-colors"
+                className="text-left p-3 rounded-xl border border-slate-200/90 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 hover:border-emerald-500 dark:hover:border-emerald-500 transition-colors"
               >
                 <div className="text-xs font-mono font-semibold text-slate-900 dark:text-slate-100">
                   {d.dateKey}
@@ -448,7 +457,7 @@ export const MonthlyRecapPanel: React.FC<MonthlyRecapPanelProps> = ({
       )}
 
       {/* Tabel Rekapitulasi Per Peserta */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-4 no-print">
+      <div className="bg-white dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] no-print">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -558,7 +567,11 @@ export const MonthlyRecapPanel: React.FC<MonthlyRecapPanelProps> = ({
                     <td className="py-2.5 px-4 text-right">
                       <button
                         type="button"
-                        onClick={() => setDetailTarget(row)}
+                        onClick={() => {
+                          setDetailEmployeeId(row.employeeId);
+                          setConfirmDeleteId(null);
+                          setDeleteFeedback(null);
+                        }}
                         className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                       >
                         <Eye className="w-3.5 h-3.5" />
@@ -674,7 +687,7 @@ export const MonthlyRecapPanel: React.FC<MonthlyRecapPanelProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => setDetailTarget(null)}
+                onClick={() => setDetailEmployeeId(null)}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="w-4 h-4" />
@@ -708,6 +721,12 @@ export const MonthlyRecapPanel: React.FC<MonthlyRecapPanelProps> = ({
               </div>
             </div>
 
+            {deleteFeedback && (
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                {deleteFeedback}
+              </p>
+            )}
+
             {detailTarget.records.length === 0 ? (
               <p className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
                 Belum ada catatan scan pada bulan {formatMonthLabel(selectedMonth)}.
@@ -716,14 +735,14 @@ export const MonthlyRecapPanel: React.FC<MonthlyRecapPanelProps> = ({
               <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg">
                 {detailTarget.records.map((rec, idx) => (
                   <div
-                    key={`${rec.dateKey}-${idx}`}
+                    key={rec.id || `${rec.dateKey}-${idx}`}
                     className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <button
                         type="button"
                         onClick={() => {
-                          setDetailTarget(null);
+                          setDetailEmployeeId(null);
                           onSelectDate(rec.dateKey);
                         }}
                         className="font-medium text-slate-900 dark:text-slate-100 hover:underline text-left"
@@ -734,19 +753,74 @@ export const MonthlyRecapPanel: React.FC<MonthlyRecapPanelProps> = ({
                         {rec.eventName ? `${rec.eventName} · ` : ''}Operator: {rec.scannedBy}
                       </div>
                     </div>
-                    <div className="text-right shrink-0">
-                      <div
-                        className={`font-semibold ${
-                          rec.status === 'Hadir'
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-amber-600 dark:text-amber-400'
-                        }`}
-                      >
-                        {rec.status}
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div className="text-right">
+                        <div
+                          className={`font-semibold ${
+                            rec.status === 'Hadir'
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-amber-600 dark:text-amber-400'
+                          }`}
+                        >
+                          {rec.status}
+                        </div>
+                        <div className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          {rec.scanTimeText}
+                        </div>
                       </div>
-                      <div className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                        {rec.scanTimeText}
-                      </div>
+                      {rec.id && (
+                        confirmDeleteId === rec.id ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={deletingId === rec.id}
+                              onClick={async () => {
+                                if (!rec.id) return;
+                                setDeletingId(rec.id);
+                                setDeleteFeedback(null);
+                                try {
+                                  await deleteAttendanceRecord(rec.id);
+                                  setMonthlyRecords((prev) =>
+                                    prev.filter((r) => r.id !== rec.id)
+                                  );
+                                  setConfirmDeleteId(null);
+                                  setDeleteFeedback(
+                                    `Kehadiran tanggal ${formatDisplayDate(rec.dateKey)} dihapus.`
+                                  );
+                                } catch (err) {
+                                  setDeleteFeedback(
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'Gagal menghapus catatan kehadiran.'
+                                  );
+                                } finally {
+                                  setDeletingId(null);
+                                }
+                              }}
+                              className="px-2 py-1 text-[11px] font-semibold rounded bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white"
+                            >
+                              {deletingId === rec.id ? '...' : 'Hapus'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deletingId === rec.id}
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-1.5 py-1 text-[11px] font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                            >
+                              Batal
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(rec.id ?? null)}
+                            title="Hapus kehadiran"
+                            className="p-1.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )
+                      )}
                     </div>
                   </div>
                 ))}
@@ -756,7 +830,7 @@ export const MonthlyRecapPanel: React.FC<MonthlyRecapPanelProps> = ({
             <div className="flex justify-end">
               <button
                 type="button"
-                onClick={() => setDetailTarget(null)}
+                onClick={() => setDetailEmployeeId(null)}
                 className="px-4 py-2 text-xs font-medium rounded-lg bg-slate-900 dark:bg-slate-800 text-white hover:bg-slate-800"
               >
                 Tutup

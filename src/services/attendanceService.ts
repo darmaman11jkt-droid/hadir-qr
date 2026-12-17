@@ -437,6 +437,19 @@ export async function deleteSavedEvent(eventId: string): Promise<void> {
   }
 }
 
+export async function deleteAttendanceRecord(attendanceId: string): Promise<void> {
+  const cleanId = attendanceId.trim();
+  if (!cleanId) {
+    throw new Error('ID catatan kehadiran tidak valid.');
+  }
+  const path = `attendance/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'attendance', cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function upsertParticipant(
   input: ParticipantInput,
   isNew: boolean
@@ -579,7 +592,8 @@ export async function recordAttendanceScan(
   rawQrText: string,
   cutoffTime: string,
   sessionId?: string,
-  eventName?: string
+  eventName?: string,
+  cachedParticipant?: Participant
 ): Promise<ScanOutcome> {
   const employeeId = normalizeScannedPayload(rawQrText);
   if (!employeeId) {
@@ -599,6 +613,15 @@ export async function recordAttendanceScan(
     };
   }
 
+  if (cachedParticipant && !cachedParticipant.active) {
+    return {
+      outcome: 'inactive',
+      employeeId: cachedParticipant.employeeId,
+      name: cachedParticipant.name,
+      department: cachedParticipant.department,
+    };
+  }
+
   const now = new Date();
   const dateKey = getLocalDateKey(now);
   const safeSessionId =
@@ -615,19 +638,21 @@ export async function recordAttendanceScan(
 
   try {
     const result = await runTransaction(db, async (tx) => {
-      const participantSnap = await tx.get(participantRef);
-      if (!participantSnap.exists()) {
-        return { outcome: 'not_found', employeeId } as ScanOutcome;
-      }
-
-      const participant = participantSnap.data() as Participant;
-      if (!participant.active) {
-        return {
-          outcome: 'inactive',
-          employeeId: participant.employeeId,
-          name: participant.name,
-          department: participant.department,
-        } as ScanOutcome;
+      let participant = cachedParticipant;
+      if (!participant) {
+        const participantSnap = await tx.get(participantRef);
+        if (!participantSnap.exists()) {
+          return { outcome: 'not_found', employeeId } as ScanOutcome;
+        }
+        participant = participantSnap.data() as Participant;
+        if (!participant.active) {
+          return {
+            outcome: 'inactive',
+            employeeId: participant.employeeId,
+            name: participant.name,
+            department: participant.department,
+          } as ScanOutcome;
+        }
       }
 
       const attendanceSnap = await tx.get(attendanceRef);
@@ -671,6 +696,31 @@ export async function recordAttendanceScan(
 
     return result;
   } catch (error) {
+    if (
+      cachedParticipant &&
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      (error as { code?: string }).code === 'permission-denied'
+    ) {
+      try {
+        const latestSnap = await getDoc(participantRef);
+        if (!latestSnap.exists()) {
+          return { outcome: 'not_found', employeeId };
+        }
+        const latest = latestSnap.data() as Participant;
+        if (!latest.active) {
+          return {
+            outcome: 'inactive',
+            employeeId: latest.employeeId,
+            name: latest.name,
+            department: latest.department,
+          };
+        }
+      } catch {
+        // Lanjut ke handler standar di bawah
+      }
+    }
     handleFirestoreError(error, OperationType.WRITE, `attendance/${attendanceId}`);
   }
 }

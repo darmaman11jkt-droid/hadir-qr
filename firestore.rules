@@ -222,7 +222,7 @@ service cloud.firestore {
         && incoming().scanTime == existing().scanTime
         && incoming().scannedBy == existing().scannedBy
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'name', 'department']);
-      allow delete: if isAdmin() && isValidAttendanceId(attendanceId);
+      allow delete: if isOperator() && isValidAttendanceId(attendanceId);
     }
 
     // --- Collection: settings ---
@@ -281,7 +281,7 @@ service cloud.firestore {
           'dateKey',
           'updatedAt'
         ]);
-      allow delete: if isAdmin() && isValidSessionId(eventId);
+      allow delete: if isOperator() && isValidSessionId(eventId);
     }
 
     // --- Collection: operators ---

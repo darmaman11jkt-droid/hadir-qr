@@ -38,6 +38,7 @@ import {
   exportSettingsAndEventsExcel,
   exportSettingsAndEventsPdf,
 } from '../utils/documentExports';
+import { ExportDropdown } from './ExportDropdown';
 
 interface SettingsViewProps {
   settings: AttendanceSettings;
@@ -61,6 +62,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [activatingId, setActivatingId] = useState<string | null>(null);
+  const [confirmDeleteEventId, setConfirmDeleteEventId] = useState<string | null>(null);
+  const [deletingEventId, setDeletingEventId] = useState<string | null>(null);
   const [eventListFeedback, setEventListFeedback] = useState<string | null>(null);
 
   const [operators, setOperators] = useState<OperatorRecord[]>([]);
@@ -167,16 +170,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleDeleteEvent = async (ev: SavedEvent) => {
     if (ev.eventId === activeSessionId) {
       setEventListFeedback('Kegiatan yang sedang aktif tidak dapat dihapus.');
+      setConfirmDeleteEventId(null);
       return;
     }
+    setDeletingEventId(ev.eventId);
     setEventListFeedback(null);
     try {
       await deleteSavedEvent(ev.eventId);
+      setConfirmDeleteEventId(null);
       setEventListFeedback(`Kegiatan "${ev.eventName}" dihapus dari daftar.`);
     } catch (error) {
       setEventListFeedback(
         error instanceof Error ? error.message : 'Gagal menghapus kegiatan.'
       );
+    } finally {
+      setDeletingEventId(null);
     }
   };
 
@@ -198,51 +206,50 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800 no-print">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 border-b border-slate-200/80 dark:border-slate-800/80 no-print">
         <div>
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
             Konfigurasi Detail Acara, Aturan Jam Masuk, Scanner & Akses Petugas
           </p>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 mt-1">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white mt-1 text-balance">
             Pengaturan Sistem & Acara
           </h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() =>
-              exportSettingsAndEventsExcel(
-                settings,
-                displaySavedEvents,
-                isAdmin ? operators : []
-              )
-            }
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-emerald-600 text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors whitespace-nowrap shrink-0"
-          >
-            <FileSpreadsheet className="w-4 h-4" />
-            Excel (.xlsx)
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              exportSettingsAndEventsPdf(
-                settings,
-                displaySavedEvents,
-                isAdmin ? operators : []
-              )
-            }
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-rose-600 text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 transition-colors whitespace-nowrap shrink-0"
-          >
-            <FileText className="w-4 h-4" />
-            PDF (.pdf)
-          </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <ExportDropdown
+            label="Unduh"
+            items={[
+              {
+                id: 'excel',
+                label: 'Excel (.xlsx)',
+                icon: <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
+                onClick: () =>
+                  exportSettingsAndEventsExcel(
+                    settings,
+                    displaySavedEvents,
+                    isAdmin ? operators : []
+                  ),
+              },
+              {
+                id: 'pdf',
+                label: 'PDF (.pdf)',
+                icon: <FileText className="w-4 h-4 text-rose-600 dark:text-rose-400" />,
+                onClick: () =>
+                  exportSettingsAndEventsPdf(
+                    settings,
+                    displaySavedEvents,
+                    isAdmin ? operators : []
+                  ),
+              },
+            ]}
+          />
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors whitespace-nowrap shrink-0 shadow-xs"
           >
-            <Printer className="w-4 h-4" />
+            <Printer className="w-3.5 h-3.5" />
             Cetak
           </button>
         </div>
@@ -252,7 +259,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* Pengaturan Acara, Jam Masuk & Kiosk */}
         <form
           onSubmit={(e) => void handleSaveSettings(e)}
-          className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4"
+          className="lg:col-span-6 bg-white dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-6 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
         >
           <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
             Detail Acara & Aturan Absensi
@@ -410,7 +417,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </form>
 
         {/* Manajemen Operator (Khusus Admin) */}
-        <div className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+        <div className="lg:col-span-6 bg-white dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-6 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
             <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
@@ -522,14 +529,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       {/* Daftar Kegiatan / Acara Tersimpan */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4 no-print">
+      <div className="bg-white dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-6 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] no-print">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
               Kegiatan / Acara Tersimpan ({displaySavedEvents.length})
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Semua kegiatan yang ditambahkan dan disimpan tersedia sebagai pilihan di menu Cetak maupun untuk diaktifkan kembali pada Scanner.
+              Semua kegiatan yang ditambahkan dan disimpan tersedia sebagai pilihan di menu Cetak maupun untuk diaktifkan kembali pada Scanner. Kegiatan yang sedang aktif tidak dapat dihapus; aktifkan kegiatan lain terlebih dahulu jika ingin menghapusnya.
             </p>
           </div>
         </div>
@@ -571,7 +578,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   {!isCurrent && (
                     <button
                       type="button"
-                      disabled={activatingId === ev.eventId}
+                      disabled={activatingId === ev.eventId || deletingEventId === ev.eventId}
                       onClick={() => void handleActivateEvent(ev)}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
                     >
@@ -579,15 +586,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       {activatingId === ev.eventId ? 'Mengaktifkan...' : 'Aktifkan'}
                     </button>
                   )}
-                  {isAdmin && !isCurrent && (
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteEvent(ev)}
-                      title="Hapus kegiatan tersimpan"
-                      className="p-1.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                  {!isCurrent && (
+                    confirmDeleteEventId === ev.eventId ? (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={deletingEventId === ev.eventId}
+                          onClick={() => void handleDeleteEvent(ev)}
+                          className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white"
+                        >
+                          {deletingEventId === ev.eventId ? 'Menghapus...' : 'Hapus'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingEventId === ev.eventId}
+                          onClick={() => setConfirmDeleteEventId(null)}
+                          className="px-2 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                        >
+                          Batal
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteEventId(ev.eventId)}
+                        title="Hapus kegiatan tersimpan"
+                        className="p-1.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )
                   )}
                 </div>
               </div>

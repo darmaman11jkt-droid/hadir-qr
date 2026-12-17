@@ -8,11 +8,15 @@ import {
   FileText,
   Printer,
   Search,
+  Trash2,
   UserCheck,
   UserMinus,
   Users,
 } from 'lucide-react';
-import { saveAttendanceSettings } from '../services/attendanceService';
+import {
+  deleteAttendanceRecord,
+  saveAttendanceSettings,
+} from '../services/attendanceService';
 import {
   AttendanceRecord,
   AttendanceSettings,
@@ -28,6 +32,7 @@ import {
   getLocalDateKey,
 } from '../utils/dateAndAudio';
 import { exportAttendancePdf } from '../utils/documentExports';
+import { ExportDropdown } from './ExportDropdown';
 import { MonthlyRecapPanel } from './MonthlyRecapPanel';
 
 interface DashboardViewProps {
@@ -59,6 +64,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [cutoffDraft, setCutoffDraft] = useState(settings.cutoffTime);
   const [savingCutoff, setSavingCutoff] = useState(false);
   const [cutoffMsg, setCutoffMsg] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [attendanceMsg, setAttendanceMsg] = useState<string | null>(null);
 
   const activeSessionId = settings.sessionId || 'default';
 
@@ -234,25 +242,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Header & Kontrol Tanggal / Batas Jam */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800 no-print">
+      {/* Header & Kontrol Utama */}
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-slate-200/80 dark:border-slate-800/80 no-print">
         <div className="space-y-3">
           <div>
             <p className="text-xs font-medium text-slate-500 dark:text-slate-400 font-mono tabular-nums">
               {settings.eventName} · {dashboardTab === 'daily' ? `${formatDisplayDate(selectedDate)} · Tingkat Kehadiran ${attendancePct}%` : 'Rekapitulasi Kehadiran Bulanan'}
             </p>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 mt-1">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white mt-1 text-balance">
               Dashboard & Rekap Kehadiran
             </h1>
           </div>
 
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+          <div className="inline-flex items-center gap-1 p-1 bg-slate-100/90 dark:bg-slate-800/80 rounded-lg">
             <button
               type="button"
               onClick={() => setDashboardTab('daily')}
               className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                 dashboardTab === 'daily'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
@@ -263,7 +271,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               onClick={() => setDashboardTab('monthly')}
               className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                 dashboardTab === 'monthly'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
@@ -272,109 +280,65 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             onClick={onOpenEventEditor}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors whitespace-nowrap shrink-0 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
           >
-            <Edit3 className="w-3.5 h-3.5" />
+            <Edit3 className="w-3.5 h-3.5 text-slate-400" />
             Edit Acara
           </button>
 
           {dashboardTab === 'daily' && (
             <>
-              <div className="flex items-center gap-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-1.5">
-                <Calendar className="w-4 h-4 text-slate-400 shrink-0" />
-                <input
-                  type="date"
-                  aria-label="Tanggal Rekap"
-                  value={selectedDate}
-                  onChange={(e) => e.target.value && onChangeDate(e.target.value)}
-                  className="text-xs font-mono bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none"
-                />
-              </div>
-
-              <form
-                onSubmit={(e) => void handleSaveCutoff(e)}
-                className="flex items-center gap-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-1.5"
-              >
-                <Clock className="w-4 h-4 text-slate-400 shrink-0" />
-                <label
-                  htmlFor="quick-cutoff"
-                  className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap"
-                >
-                  Batas Masuk
-                </label>
-                <input
-                  id="quick-cutoff"
-                  type="time"
-                  value={cutoffDraft}
-                  onChange={(e) => setCutoffDraft(e.target.value)}
-                  className="text-xs font-mono bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={savingCutoff || cutoffDraft === settings.cutoffTime}
-                  className="px-2.5 py-1 text-xs font-medium rounded bg-slate-900 dark:bg-emerald-600 text-white disabled:opacity-40 hover:bg-slate-800 dark:hover:bg-emerald-500 transition-colors whitespace-nowrap shrink-0"
-                >
-                  {savingCutoff ? '...' : 'Simpan'}
-                </button>
-              </form>
-
-              <button
-                type="button"
+              <ExportDropdown
+                label="Unduh"
                 disabled={dailyExportRows.length === 0}
-                onClick={() =>
-                  exportAttendanceExcel(
-                    dailyExportRows,
-                    settings,
-                    selectedDate,
-                    activeSessionLabel
-                  )
-                }
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-emerald-600 text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-                Excel
-              </button>
-
-              <button
-                type="button"
-                disabled={dailyExportRows.length === 0}
-                onClick={() =>
-                  exportAttendancePdf(
-                    dailyExportRows,
-                    settings,
-                    selectedDate,
-                    activeSessionLabel,
-                    false
-                  )
-                }
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-              >
-                <FileText className="w-3.5 h-3.5" />
-                PDF
-              </button>
+                items={[
+                  {
+                    id: 'excel',
+                    label: 'Excel (.xlsx)',
+                    icon: <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
+                    onClick: () =>
+                      exportAttendanceExcel(
+                        dailyExportRows,
+                        settings,
+                        selectedDate,
+                        activeSessionLabel
+                      ),
+                  },
+                  {
+                    id: 'pdf',
+                    label: 'PDF (.pdf)',
+                    icon: <FileText className="w-4 h-4 text-rose-600 dark:text-rose-400" />,
+                    onClick: () =>
+                      exportAttendancePdf(
+                        dailyExportRows,
+                        settings,
+                        selectedDate,
+                        activeSessionLabel,
+                        false
+                      ),
+                  },
+                  {
+                    id: 'csv',
+                    label: 'CSV (.csv)',
+                    disabled: filteredAttendance.length === 0,
+                    icon: <Download className="w-4 h-4 text-slate-500 dark:text-slate-400" />,
+                    onClick: () => exportAttendanceCsv(filteredAttendance, selectedDate),
+                  },
+                ]}
+              />
 
               <button
                 type="button"
                 disabled={dailyExportRows.length === 0}
                 onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 text-white transition-colors whitespace-nowrap shrink-0 shadow-xs"
               >
                 <Printer className="w-3.5 h-3.5" />
                 Cetak
-              </button>
-
-              <button
-                type="button"
-                disabled={filteredAttendance.length === 0}
-                onClick={() => exportAttendanceCsv(filteredAttendance, selectedDate)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-              >
-                <Download className="w-3.5 h-3.5" />
-                CSV
               </button>
             </>
           )}
@@ -392,27 +356,75 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         />
       ) : (
         <>
-          {cutoffMsg && (
-            <div className="flex items-center justify-between px-4 py-2.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-200">
-              <span>{cutoffMsg}</span>
-              <button
-                type="button"
-                onClick={() => setCutoffMsg(null)}
-                className="text-slate-500 hover:underline"
-              >
-                Tutup
-              </button>
-            </div>
-          )}
+          {/* Baris Pengaturan Tanggal & Batas Masuk */}
+          <div className="flex flex-wrap items-center justify-between gap-3 no-print">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex items-center gap-2 bg-white dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-xl px-3.5 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                <Calendar className="w-4 h-4 text-slate-400 shrink-0" />
+                <span className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                  Tanggal
+                </span>
+                <input
+                  type="date"
+                  aria-label="Tanggal Rekap"
+                  value={selectedDate}
+                  onChange={(e) => e.target.value && onChangeDate(e.target.value)}
+                  className="text-xs font-mono font-medium bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none"
+                />
+              </div>
 
-      {/* 4 Kartu KPI Ringkasan */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 no-print">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+              <form
+                onSubmit={(e) => void handleSaveCutoff(e)}
+                className="flex items-center gap-2 bg-white dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-xl px-3.5 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+              >
+                <Clock className="w-4 h-4 text-slate-400 shrink-0" />
+                <label
+                  htmlFor="quick-cutoff"
+                  className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap"
+                >
+                  Batas Masuk
+                </label>
+                <input
+                  id="quick-cutoff"
+                  type="time"
+                  value={cutoffDraft}
+                  onChange={(e) => setCutoffDraft(e.target.value)}
+                  className="text-xs font-mono font-medium bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none"
+                />
+                {cutoffDraft !== settings.cutoffTime && (
+                  <button
+                    type="submit"
+                    disabled={savingCutoff}
+                    className="px-2.5 py-1 text-xs font-semibold rounded-md bg-emerald-600 text-white disabled:opacity-45 hover:bg-emerald-700 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    {savingCutoff ? '...' : 'Simpan'}
+                  </button>
+                )}
+              </form>
+            </div>
+
+            {cutoffMsg && (
+              <div className="flex items-center gap-3 px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-200">
+                <span>{cutoffMsg}</span>
+                <button
+                  type="button"
+                  onClick={() => setCutoffMsg(null)}
+                  className="text-slate-500 hover:underline font-medium"
+                >
+                  Tutup
+                </button>
+              </div>
+            )}
+          </div>
+
+      {/* Strip 4 Metrik Ringkasan */}
+      <div className="bg-white dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-2xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-100 dark:divide-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.03)] no-print">
+        <div className="p-5 sm:p-6">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
             <span>Total Peserta Aktif</span>
             <Users className="w-4 h-4 text-slate-400" />
           </div>
-          <div className="text-3xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-2">
+          <div className="text-3xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-2">
             {activeParticipants.length}
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
@@ -420,7 +432,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </p>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+        <div className="p-5 sm:p-6">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
             <span>Sudah Hadir</span>
             <UserCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
@@ -433,7 +445,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </p>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+        <div className="p-5 sm:p-6">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
             <span>Terlambat</span>
             <Clock className="w-4 h-4 text-amber-600 dark:text-amber-400" />
@@ -446,7 +458,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </p>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+        <div className="p-5 sm:p-6">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
             <span>Belum Hadir</span>
             <UserMinus className="w-4 h-4 text-rose-600 dark:text-rose-400" />
@@ -461,7 +473,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </div>
 
       {/* Tabel Log Kedatangan / Belum Hadir */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-4 no-print">
+      <div className="bg-white dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] no-print">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg self-start">
             <button
@@ -546,6 +558,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
+        {attendanceMsg && (
+          <p className="text-xs text-slate-600 dark:text-slate-300">{attendanceMsg}</p>
+        )}
+
         {/* Tabel */}
         <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
           {viewMode === 'present' ? (
@@ -558,13 +574,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <th className="py-3 px-4">Jam Scan</th>
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4">Operator</th>
+                  <th className="py-3 px-4 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
                 {loadingData ? (
                   [1, 2, 3, 4].map((i) => (
                     <tr key={i}>
-                      <td colSpan={6} className="py-3 px-4">
+                      <td colSpan={7} className="py-3 px-4">
                         <div className="h-6 bg-slate-100 dark:bg-slate-800 rounded animate-pulse" />
                       </td>
                     </tr>
@@ -572,7 +589,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 ) : filteredAttendance.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={6}
+                      colSpan={7}
                       className="py-10 text-center text-sm text-slate-500 dark:text-slate-400"
                     >
                       Belum ada data kehadiran untuk tanggal {selectedDate} sesuai filter yang dipilih.
@@ -609,6 +626,55 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       </td>
                       <td className="py-2.5 px-4 text-xs text-slate-500 dark:text-slate-400 truncate max-w-[180px]">
                         {rec.scannedBy}
+                      </td>
+                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                        {confirmDeleteId === rec.id ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={deletingId === rec.id}
+                              onClick={async () => {
+                                setDeletingId(rec.id);
+                                setAttendanceMsg(null);
+                                try {
+                                  await deleteAttendanceRecord(rec.id);
+                                  setConfirmDeleteId(null);
+                                  setAttendanceMsg(
+                                    `Kehadiran ${rec.name} (${rec.employeeId}) dihapus.`
+                                  );
+                                } catch (err) {
+                                  setAttendanceMsg(
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'Gagal menghapus data kehadiran.'
+                                  );
+                                } finally {
+                                  setDeletingId(null);
+                                }
+                              }}
+                              className="px-2 py-1 text-xs font-semibold rounded bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white"
+                            >
+                              {deletingId === rec.id ? 'Menghapus...' : 'Hapus'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deletingId === rec.id}
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-2 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                            >
+                              Batal
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(rec.id)}
+                            title="Hapus kehadiran peserta"
+                            className="p-1.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))

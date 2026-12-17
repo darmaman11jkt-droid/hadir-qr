@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import {
   AlertCircle,
   Camera,
@@ -9,26 +8,35 @@ import {
   Edit3,
   FileSpreadsheet,
   FileText,
+  Flashlight,
   ImageUp,
   Keyboard,
   Printer,
   RefreshCw,
   Search,
   ShieldAlert,
+  Trash2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { recordAttendanceScan } from '../services/attendanceService';
+import {
+  deleteAttendanceRecord,
+  recordAttendanceScan,
+} from '../services/attendanceService';
 import { AttendanceRecord, AttendanceSettings, Participant, ScanOutcome } from '../types/attendance';
 import {
   AttendancePrintRow,
+  determineAttendanceStatus,
   exportAttendanceExcel,
   formatTimeWib,
   getLocalDateKey,
   normalizeScannedPayload,
   playFeedbackTone,
+  unlockFeedbackAudio,
 } from '../utils/dateAndAudio';
 import { exportAttendancePdf } from '../utils/documentExports';
+import { decodeQrFromImageFile, QrVideoFrameScanner } from '../utils/fastQrScanner';
+import { ExportDropdown } from './ExportDropdown';
 
 interface CameraDeviceInfo {
   id: string;
@@ -55,28 +63,70 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   const [cameraRunning, setCameraRunning] = useState(false);
   const [cameraStarting, setCameraStarting] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
 
   const [manualId, setManualId] = useState('');
-  const [processingScan, setProcessingScan] = useState(false);
-  const [cooldownLeft, setCooldownLeft] = useState(0);
+  const [scanningImage, setScanningImage] = useState(false);
+  const [cooldownHint, setCooldownHint] = useState<{ id: string; seconds: number } | null>(
+    null
+  );
   const [lastOutcome, setLastOutcome] = useState<ScanOutcome | null>(null);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [nowClock, setNowClock] = useState(() => new Date());
   const [eventTab, setEventTab] = useState<'present' | 'absent'>('present');
   const [eventSearch, setEventSearch] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteFeedback, setDeleteFeedback] = useState<string | null>(null);
 
-  const scannerRef = useRef<Html5Qrcode | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const frameScannerRef = useRef<QrVideoFrameScanner | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const cameraActiveRef = useRef<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const cooldownRef = useRef<number>(0);
-  const processingRef = useRef<boolean>(false);
+
+  // Anti-scan ganda per-ID (tidak memblokir peserta lain)
+  const recentScansRef = useRef<Map<string, number>>(new Map());
+  const inFlightIdsRef = useRef<Set<string>>(new Set());
+
   const cutoffRef = useRef<string>(settings.cutoffTime);
   const cooldownSecondsRef = useRef<number>(settings.cooldownSeconds);
   const sessionIdRef = useRef<string>(settings.sessionId || 'default');
   const eventNameRef = useRef<string>(settings.eventName);
-  const participantsRef = useRef<Participant[]>(participants);
   const soundEnabledRef = useRef<boolean>(soundEnabled);
 
   const activeSessionId = settings.sessionId || 'default';
+
+  const sessionAttendance = useMemo(
+    () =>
+      todayAttendance.filter(
+        (r) => (r.sessionId || 'default') === activeSessionId
+      ),
+    [todayAttendance, activeSessionId]
+  );
+
+  const participantLookup = useMemo(() => {
+    const exact = new Map<string, Participant>();
+    const lower = new Map<string, Participant>();
+    participants.forEach((p) => {
+      exact.set(p.employeeId, p);
+      lower.set(p.employeeId.toLowerCase(), p);
+    });
+    return { exact, lower };
+  }, [participants]);
+
+  const sessionAttendanceMap = useMemo(() => {
+    const map = new Map<string, AttendanceRecord>();
+    sessionAttendance.forEach((rec) => {
+      map.set(rec.employeeId, rec);
+    });
+    return map;
+  }, [sessionAttendance]);
+
+  const participantLookupRef = useRef(participantLookup);
+  const sessionAttendanceMapRef = useRef(sessionAttendanceMap);
 
   useEffect(() => {
     cutoffRef.current = settings.cutoffTime;
@@ -86,12 +136,18 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   }, [settings]);
 
   useEffect(() => {
-    participantsRef.current = participants;
-  }, [participants]);
+    participantLookupRef.current = participantLookup;
+  }, [participantLookup]);
+
+  useEffect(() => {
+    sessionAttendanceMapRef.current = sessionAttendanceMap;
+  }, [sessionAttendanceMap]);
 
   useEffect(() => {
     setLastOutcome(null);
     setEventSearch('');
+    recentScansRef.current.clear();
+    setCooldownHint(null);
   }, [activeSessionId]);
 
   useEffect(() => {
@@ -104,97 +160,167 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   }, []);
 
   useEffect(() => {
-    if (cooldownLeft <= 0) {
-      cooldownRef.current = 0;
+    if (!cooldownHint || cooldownHint.seconds <= 0) {
+      if (cooldownHint) setCooldownHint(null);
       return;
     }
-    const timer = window.setInterval(() => {
-      setCooldownLeft((prev) => {
-        const next = Math.max(0, prev - 1);
-        cooldownRef.current = next;
-        return next;
-      });
+    const timer = window.setTimeout(() => {
+      setCooldownHint((prev) =>
+        prev && prev.seconds > 1 ? { ...prev, seconds: prev.seconds - 1 } : null
+      );
     }, 1000);
-    return () => window.clearInterval(timer);
-  }, [cooldownLeft]);
+    return () => window.clearTimeout(timer);
+  }, [cooldownHint]);
 
-  const stopCamera = useCallback(async () => {
-    const instance = scannerRef.current;
-    if (instance) {
-      try {
-        if (instance.isScanning) {
-          await instance.stop();
+  const stopCamera = useCallback(() => {
+    cameraActiveRef.current = false;
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {
+          // Abaikan error saat menutup track kamera
         }
-        instance.clear();
-      } catch {
-        // Abaikan error saat menghentikan stream kamera yang sudah tutup
-      }
-      scannerRef.current = null;
+      });
+      streamRef.current = null;
     }
-    const readerEl = document.getElementById('qr-reader');
-    if (readerEl) {
-      readerEl.innerHTML = '';
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
     }
+    setTorchSupported(false);
+    setTorchOn(false);
     setCameraRunning(false);
   }, []);
 
-  const handleScanCode = useCallback(async (rawText: string) => {
-    if (processingRef.current || cooldownRef.current > 0) {
-      return;
-    }
-
-    processingRef.current = true;
-    setProcessingScan(true);
-
-    try {
+  const handleScanCode = useCallback(
+    async (rawText: string, options?: { bypassCooldown?: boolean }) => {
       const normalized = normalizeScannedPayload(rawText);
-      const exactMatch = participantsRef.current.find(
-        (p) => p.employeeId === normalized
-      );
-      const ciMatch =
-        exactMatch ??
-        participantsRef.current.find(
-          (p) => p.employeeId.toLowerCase() === normalized.toLowerCase()
-        );
-      const targetId = ciMatch ? ciMatch.employeeId : normalized;
+      if (!normalized) return;
 
-      const result = await recordAttendanceScan(
-        targetId,
-        cutoffRef.current,
-        sessionIdRef.current,
-        eventNameRef.current
-      );
-      setLastOutcome(result);
-
-      if (result.outcome === 'success') {
-        playFeedbackTone(
-          result.status === 'Hadir' ? 'success' : 'late',
-          soundEnabledRef.current
-        );
-      } else if (result.outcome === 'duplicate') {
-        playFeedbackTone('duplicate', soundEnabledRef.current);
-      } else {
-        playFeedbackTone('error', soundEnabledRef.current);
-      }
+      const { exact, lower } = participantLookupRef.current;
+      const matched = exact.get(normalized) ?? lower.get(normalized.toLowerCase());
+      const targetId = matched ? matched.employeeId : normalized;
 
       const waitSec = Math.max(1, cooldownSecondsRef.current || 3);
-      cooldownRef.current = waitSec;
-      setCooldownLeft(waitSec);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal menyimpan data absensi.';
-      setLastOutcome({
-        outcome: 'error',
-        employeeId: rawText.trim(),
-        message: msg,
-      });
-      playFeedbackTone('error', soundEnabledRef.current);
-      cooldownRef.current = 2;
-      setCooldownLeft(2);
-    } finally {
-      processingRef.current = false;
-      setProcessingScan(false);
-    }
-  }, []);
+      const waitMs = waitSec * 1000;
+      const nowMs = Date.now();
+
+      if (!options?.bypassCooldown) {
+        if (inFlightIdsRef.current.has(targetId)) {
+          return;
+        }
+        const lastAt = recentScansRef.current.get(targetId);
+        if (lastAt !== undefined && nowMs - lastAt < waitMs) {
+          return;
+        }
+      }
+
+      recentScansRef.current.set(targetId, nowMs);
+      if (recentScansRef.current.size > 80) {
+        for (const [k, ts] of recentScansRef.current.entries()) {
+          if (nowMs - ts >= waitMs) recentScansRef.current.delete(k);
+        }
+      }
+      setCooldownHint({ id: targetId, seconds: waitSec });
+
+      // Cek instan di cache sesi berjalan (0ms untuk duplikat / nonaktif)
+      const existingRec = sessionAttendanceMapRef.current.get(targetId);
+      if (existingRec) {
+        setLastOutcome({
+          outcome: 'duplicate',
+          employeeId: existingRec.employeeId,
+          name: existingRec.name,
+          department: existingRec.department,
+          status: existingRec.status,
+          scanTimeText: existingRec.scanTime
+            ? formatTimeWib(existingRec.scanTime.toDate())
+            : formatTimeWib(new Date()),
+        });
+        playFeedbackTone('duplicate', soundEnabledRef.current);
+        return;
+      }
+
+      if (matched && !matched.active) {
+        setLastOutcome({
+          outcome: 'inactive',
+          employeeId: matched.employeeId,
+          name: matched.name,
+          department: matched.department,
+        });
+        playFeedbackTone('error', soundEnabledRef.current);
+        return;
+      }
+
+      const activeCutoff = cutoffRef.current;
+      const activeSess = sessionIdRef.current;
+      const activeEvent = eventNameRef.current;
+
+      // Optimistic instant feedback bila peserta ditemukan di daftar lokal
+      if (matched) {
+        const now = new Date();
+        const optimisticStatus = determineAttendanceStatus(now, activeCutoff);
+        setLastOutcome({
+          outcome: 'success',
+          employeeId: matched.employeeId,
+          name: matched.name,
+          department: matched.department,
+          status: optimisticStatus,
+          scanTimeText: formatTimeWib(now),
+        });
+        playFeedbackTone(
+          optimisticStatus === 'Hadir' ? 'success' : 'late',
+          soundEnabledRef.current
+        );
+      }
+
+      inFlightIdsRef.current.add(targetId);
+      try {
+        const result = await recordAttendanceScan(
+          targetId,
+          activeCutoff,
+          activeSess,
+          activeEvent,
+          matched
+        );
+
+        if (!matched) {
+          setLastOutcome(result);
+          if (result.outcome === 'success') {
+            playFeedbackTone(
+              result.status === 'Hadir' ? 'success' : 'late',
+              soundEnabledRef.current
+            );
+          } else if (result.outcome === 'duplicate') {
+            playFeedbackTone('duplicate', soundEnabledRef.current);
+          } else {
+            playFeedbackTone('error', soundEnabledRef.current);
+          }
+        } else if (result.outcome !== 'success') {
+          setLastOutcome(result);
+          playFeedbackTone(
+            result.outcome === 'duplicate' ? 'duplicate' : 'error',
+            soundEnabledRef.current
+          );
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Gagal menyimpan data absensi.';
+        setLastOutcome({
+          outcome: 'error',
+          employeeId: targetId,
+          message: msg,
+        });
+        playFeedbackTone('error', soundEnabledRef.current);
+      } finally {
+        inFlightIdsRef.current.delete(targetId);
+      }
+    },
+    []
+  );
 
   const loadCameras = useCallback(async (silentIfEmpty = false) => {
     if (!silentIfEmpty) {
@@ -203,7 +329,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
     if (
       typeof navigator === 'undefined' ||
       !navigator.mediaDevices ||
-      !navigator.mediaDevices.getUserMedia
+      !navigator.mediaDevices.enumerateDevices
     ) {
       setCameras([]);
       if (!silentIfEmpty) {
@@ -215,8 +341,9 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
     }
 
     try {
-      const devices = await Html5Qrcode.getCameras();
-      if (!devices || devices.length === 0) {
+      const allDevices = await navigator.mediaDevices.enumerateDevices();
+      const videoDevices = allDevices.filter((d) => d.kind === 'videoinput');
+      if (videoDevices.length === 0) {
         setCameras([]);
         if (!silentIfEmpty) {
           setCameraError(
@@ -225,8 +352,8 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
         }
         return;
       }
-      const mapped = devices.map((d, idx) => ({
-        id: d.id,
+      const mapped = videoDevices.map((d, idx) => ({
+        id: d.deviceId,
         label: d.label || `Kamera ${idx + 1}`,
       }));
       setCameras(mapped);
@@ -234,23 +361,17 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
         mapped.find((c) => /back|rear|belakang|environment/i.test(c.label)) || mapped[0];
       setSelectedCameraId((prev) => prev || backCam.id);
       setCameraError(null);
-    } catch (err) {
+    } catch {
       if (silentIfEmpty) return;
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.toLowerCase().includes('permission') || msg.toLowerCase().includes('notallowed')) {
-        setCameraError(
-          'Izin kamera belum aktif. Klik "Mulai Scan Kamera" lalu pilih Izinkan (Allow), atau buka aplikasi di tab browser penuh jika terblokir iframe.'
-        );
-      } else {
-        setCameraError(
-          'Daftar kamera belum terbaca. Coba klik "Mulai Scan Kamera" langsung, gunakan "Scan Gambar QR", atau pakai input ID manual.'
-        );
-      }
+      setCameraError(
+        'Daftar kamera belum terbaca. Klik "Mulai Scan Kamera" untuk meminta izin, gunakan "Scan Gambar QR", atau pakai input ID manual.'
+      );
     }
   }, []);
 
   const startCameraWithId = useCallback(
     async (camId?: string) => {
+      unlockFeedbackAudio();
       setCameraStarting(true);
       setCameraError(null);
 
@@ -266,50 +387,108 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
         return;
       }
 
-      const scanConfig = {
-        fps: 10,
-        qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
-          const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
-          const size = Math.max(120, Math.min(260, Math.floor(minEdge * 0.72)));
-          return { width: size, height: size };
-        },
-      };
-
-      const startWithSource = async (
-        source: string | MediaTrackConstraints
-      ): Promise<void> => {
-        await stopCamera();
-        const instance = new Html5Qrcode('qr-reader', {
-          formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
-          verbose: false,
-        });
-        scannerRef.current = instance;
-        await instance.start(
-          source,
-          scanConfig,
-          (decodedText) => {
-            void handleScanCode(decodedText);
-          },
-          () => {
-            // Frame tanpa QR diabaikan agar tidak bising
-          }
-        );
-      };
+      stopCamera();
 
       try {
-        if (camId) {
-          await startWithSource(camId);
-        } else {
+        const videoConstraints: MediaTrackConstraints = camId
+          ? {
+              deviceId: { exact: camId },
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+            }
+          : {
+              facingMode: { ideal: 'environment' },
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+            };
+
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: videoConstraints,
+            audio: false,
+          });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: false,
+          });
+        }
+
+        streamRef.current = stream;
+
+        const videoEl = videoRef.current;
+        if (!videoEl) {
+          stopCamera();
+          setCameraStarting(false);
+          return;
+        }
+
+        videoEl.srcObject = stream;
+        await videoEl.play();
+
+        // Aktifkan continuous autofocus & deteksi dukungan flash bila perangkat mendukung
+        const track = stream.getVideoTracks()[0];
+        if (track) {
           try {
-            await startWithSource({ facingMode: 'environment' });
+            const caps = track.getCapabilities?.() as
+              | (MediaTrackCapabilities & {
+                  torch?: boolean;
+                  focusMode?: string[];
+                })
+              | undefined;
+            if (caps?.torch) {
+              setTorchSupported(true);
+            }
+            if (caps?.focusMode?.includes('continuous')) {
+              await track.applyConstraints({
+                advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
+              });
+            }
           } catch {
-            await startWithSource({ facingMode: 'user' });
+            // Tidak semua browser mendukung constraint lanjutan
           }
         }
 
+        if (!frameScannerRef.current) {
+          frameScannerRef.current = new QrVideoFrameScanner();
+        }
+
+        cameraActiveRef.current = true;
         setCameraRunning(true);
         void loadCameras(true);
+
+        let lastAttemptAt = 0;
+        let scanningFrame = false;
+
+        const tick = () => {
+          if (!cameraActiveRef.current) return;
+          const now = performance.now();
+
+          if (!scanningFrame && now - lastAttemptAt >= 28 && videoRef.current) {
+            scanningFrame = true;
+            lastAttemptAt = now;
+            void frameScannerRef.current
+              ?.scanFrame(videoRef.current)
+              .then((decoded) => {
+                if (decoded && cameraActiveRef.current) {
+                  void handleScanCode(decoded);
+                }
+              })
+              .catch(() => {
+                // Abaikan error per frame
+              })
+              .finally(() => {
+                scanningFrame = false;
+              });
+          }
+
+          rafRef.current = window.requestAnimationFrame(tick);
+        };
+
+        rafRef.current = window.requestAnimationFrame(tick);
       } catch (err) {
+        stopCamera();
         const message = err instanceof Error ? err.message : String(err);
         const lower = message.toLowerCase();
         if (lower.includes('permission') || lower.includes('notallowed')) {
@@ -329,7 +508,6 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
             `Kamera gagal dimulai (${message}). Anda tetap dapat memakai tombol "Scan Gambar QR" atau input ID manual.`
           );
         }
-        setCameraRunning(false);
       } finally {
         setCameraStarting(false);
       }
@@ -337,42 +515,47 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
     [handleScanCode, loadCameras, stopCamera]
   );
 
+  const handleToggleTorch = async () => {
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!track) return;
+    const next = !torchOn;
+    try {
+      await track.applyConstraints({
+        advanced: [{ torch: next } as MediaTrackConstraintSet],
+      });
+      setTorchOn(next);
+    } catch {
+      // Abaikan jika gagal menyalakan lampu
+    }
+  };
+
   const handleScanImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
 
     setCameraError(null);
-    let fileScanner: Html5Qrcode | null = null;
+    setScanningImage(true);
     try {
-      fileScanner = new Html5Qrcode('qr-file-reader', {
-        formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
-        verbose: false,
-      });
-      const decodedText = await fileScanner.scanFile(file, false);
-      cooldownRef.current = 0;
-      setCooldownLeft(0);
-      await handleScanCode(decodedText);
+      const decodedText = await decodeQrFromImageFile(file, 'qr-file-reader');
+      await handleScanCode(decodedText, { bypassCooldown: true });
     } catch {
       setLastOutcome({
         outcome: 'error',
         employeeId: '',
-        message: 'QR Code tidak terbaca dari gambar yang dipilih. Pastikan gambar jelas dan tidak terpotong.',
+        message:
+          'QR Code tidak terbaca dari gambar yang dipilih. Pastikan gambar QR cukup jelas dan tidak terpotong.',
       });
       playFeedbackTone('error', soundEnabledRef.current);
     } finally {
-      try {
-        fileScanner?.clear();
-      } catch {
-        // Abaikan error pembersihan scanner file
-      }
+      setScanningImage(false);
     }
   };
 
   useEffect(() => {
     void loadCameras(true);
     return () => {
-      void stopCamera();
+      stopCamera();
     };
   }, [loadCameras, stopCamera]);
 
@@ -385,18 +568,14 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
 
   const handleManualSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!manualId.trim() || processingRef.current || cooldownRef.current > 0) return;
-    await handleScanCode(manualId.trim());
+    unlockFeedbackAudio();
+    const trimmed = manualId.trim();
+    if (!trimmed) return;
     setManualId('');
+    await handleScanCode(trimmed, { bypassCooldown: true });
   };
 
-  const sessionAttendance = useMemo(
-    () =>
-      todayAttendance.filter(
-        (r) => (r.sessionId || 'default') === activeSessionId
-      ),
-    [todayAttendance, activeSessionId]
-  );
+
 
   const activeParticipants = useMemo(
     () => participants.filter((p) => p.active),
@@ -502,12 +681,12 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
     <>
     <div className="space-y-6 no-print">
       {/* Header Konteks Acara, Waktu & Aturan Jam Masuk */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-slate-200/80 dark:border-slate-800/80">
         <div>
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
             {settings.eventDay}, {settings.eventDate} · Jam {settings.eventTime} · Batas Masuk {settings.cutoffTime}
           </p>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 mt-1">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white mt-1 text-balance">
             {settings.eventName}
           </h1>
         </div>
@@ -516,80 +695,76 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           <button
             type="button"
             onClick={onOpenEventEditor}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors whitespace-nowrap shrink-0 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
           >
-            <Edit3 className="w-3.5 h-3.5" />
+            <Edit3 className="w-3.5 h-3.5 text-slate-400" />
             Edit Acara
           </button>
 
           <button
             type="button"
-            disabled={printableAttendanceRows.length === 0}
-            onClick={() =>
-              exportAttendanceExcel(
-                printableAttendanceRows,
-                settings,
-                todayKey,
-                settings.eventName
-              )
-            }
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-emerald-600 text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            Excel
-          </button>
-
-          <button
-            type="button"
-            disabled={printableAttendanceRows.length === 0}
-            onClick={() =>
-              exportAttendancePdf(
-                printableAttendanceRows,
-                settings,
-                todayKey,
-                settings.eventName
-              )
-            }
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-          >
-            <FileText className="w-3.5 h-3.5" />
-            PDF
-          </button>
-
-          <button
-            type="button"
-            disabled={printableAttendanceRows.length === 0}
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white transition-colors whitespace-nowrap shrink-0"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            Cetak
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSoundEnabled((v) => !v)}
-            className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+            onClick={() => {
+              unlockFeedbackAudio();
+              setSoundEnabled((v) => !v);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors whitespace-nowrap shrink-0 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
           >
             {soundEnabled ? (
               <>
-                <Volume2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <Volume2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                 Suara Aktif
               </>
             ) : (
               <>
-                <VolumeX className="w-4 h-4 text-slate-400" />
-                Suara Hening
+                <VolumeX className="w-3.5 h-3.5 text-slate-400" />
+                Hening
               </>
             )}
           </button>
 
-          <div className="text-right">
-            <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 leading-none">
+          <ExportDropdown
+            label="Unduh / Cetak"
+            disabled={printableAttendanceRows.length === 0}
+            items={[
+              {
+                id: 'excel',
+                label: 'Ekspor Excel (.xlsx)',
+                icon: <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
+                onClick: () =>
+                  exportAttendanceExcel(
+                    printableAttendanceRows,
+                    settings,
+                    todayKey,
+                    settings.eventName
+                  ),
+              },
+              {
+                id: 'pdf',
+                label: 'Ekspor PDF (.pdf)',
+                icon: <FileText className="w-4 h-4 text-rose-600 dark:text-rose-400" />,
+                onClick: () =>
+                  exportAttendancePdf(
+                    printableAttendanceRows,
+                    settings,
+                    todayKey,
+                    settings.eventName
+                  ),
+              },
+              {
+                id: 'print',
+                label: 'Cetak Dokumen',
+                icon: <Printer className="w-4 h-4 text-slate-600 dark:text-slate-300" />,
+                onClick: () => window.print(),
+              },
+            ]}
+          />
+
+          <div className="pl-3 ml-0.5 border-l border-slate-200 dark:border-slate-800 text-right">
+            <div className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white leading-none">
               {formatTimeWib(nowClock)}
             </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-mono tabular-nums">
-              {sessionAttendance.length} / {activeParticipantCount} hadir sesi ini
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-mono tabular-nums">
+              {sessionAttendance.length} / {activeParticipantCount} hadir
             </div>
           </div>
         </div>
@@ -599,7 +774,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Kolom Kiri (7 kolom): Viewport Kamera & Input Manual */}
         <div className="lg:col-span-7 space-y-5">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="bg-white dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
             {/* Toolbar Pemilihan Kamera */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 flex-1 min-w-[180px]">
@@ -637,20 +812,37 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                   onChange={(e) => void handleScanImageFile(e)}
                   className="hidden"
                 />
+                {cameraRunning && torchSupported && (
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleTorch()}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                      torchOn
+                        ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Flashlight className="w-4 h-4" />
+                    {torchOn ? 'Lampu Nyala' : 'Lampu'}
+                  </button>
+                )}
                 <button
                   type="button"
-                  disabled={processingScan}
-                  onClick={() => fileInputRef.current?.click()}
+                  disabled={scanningImage}
+                  onClick={() => {
+                    unlockFeedbackAudio();
+                    fileInputRef.current?.click();
+                  }}
                   className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
                 >
                   <ImageUp className="w-4 h-4" />
-                  Scan Gambar QR
+                  {scanningImage ? 'Membaca QR...' : 'Scan Gambar QR'}
                 </button>
 
                 {cameraRunning ? (
                   <button
                     type="button"
-                    onClick={() => void stopCamera()}
+                    onClick={() => stopCamera()}
                     className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-rose-600 hover:bg-rose-700 text-white transition-colors whitespace-nowrap shrink-0"
                   >
                     <CameraOff className="w-4 h-4" />
@@ -670,12 +862,31 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
               </div>
             </div>
 
-            {/* Kontainer tersembunyi untuk decode gambar QR */}
+            {/* Kontainer tersembunyi fallback decoder file */}
             <div id="qr-file-reader" className="hidden" />
 
             {/* Area Video Scanner */}
-            <div className="relative w-full min-h-[280px] sm:min-h-[340px] rounded-xl overflow-hidden bg-slate-950 border border-slate-200 dark:border-slate-800">
-              <div id="qr-reader" className="w-full" />
+            <div className="relative w-full min-h-[280px] sm:min-h-[340px] max-h-[420px] rounded-xl overflow-hidden bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-center">
+              <video
+                ref={videoRef}
+                playsInline
+                muted
+                autoPlay
+                className={`w-full h-[320px] sm:h-[360px] object-cover ${
+                  cameraRunning ? 'block' : 'hidden'
+                }`}
+              />
+
+              {cameraRunning && (
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                  <div className="w-48 h-48 sm:w-56 sm:h-56 relative">
+                    <span className="absolute top-0 left-0 w-7 h-7 border-t-4 border-l-4 border-emerald-400 rounded-tl-lg" />
+                    <span className="absolute top-0 right-0 w-7 h-7 border-t-4 border-r-4 border-emerald-400 rounded-tr-lg" />
+                    <span className="absolute bottom-0 left-0 w-7 h-7 border-b-4 border-l-4 border-emerald-400 rounded-bl-lg" />
+                    <span className="absolute bottom-0 right-0 w-7 h-7 border-b-4 border-r-4 border-emerald-400 rounded-br-lg" />
+                  </div>
+                </div>
+              )}
 
               {!cameraRunning && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-slate-900/95 text-slate-200">
@@ -684,17 +895,19 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                     Kamera scanner belum aktif
                   </p>
                   <p className="text-xs text-slate-400 mt-1 max-w-sm">
-                    Tekan tombol &ldquo;Mulai Scan Kamera&rdquo; lalu arahkan QR Code peserta ke kotak bidik, atau gunakan &ldquo;Scan Gambar QR&rdquo; / input ID manual.
+                    Tekan tombol &ldquo;Mulai Scan Kamera&rdquo; lalu arahkan QR Code peserta ke bingkai, atau gunakan &ldquo;Scan Gambar QR&rdquo; / input ID manual.
                   </p>
                 </div>
               )}
 
-              {/* Overlay Cooldown */}
-              {cooldownLeft > 0 && (
-                <div className="absolute inset-x-4 bottom-4 px-4 py-2.5 rounded-lg bg-slate-950/90 border border-slate-700 text-white flex items-center justify-between text-xs">
-                  <span>Jeda anti-scan ganda aktif</span>
-                  <span className="font-mono font-semibold tabular-nums text-emerald-400">
-                    Siap dalam {cooldownLeft} detik
+              {/* Info non-blocking anti-scan ganda untuk ID yang sama */}
+              {cooldownHint && (
+                <div className="absolute inset-x-4 bottom-4 px-3.5 py-2 rounded-lg bg-slate-950/90 border border-slate-700 text-white flex items-center justify-between gap-2 text-xs">
+                  <span className="truncate">
+                    Anti-scan ganda <span className="font-mono font-semibold text-emerald-400">{cooldownHint.id}</span> ({cooldownHint.seconds} dtk)
+                  </span>
+                  <span className="font-medium text-emerald-400 shrink-0">
+                    Siap scan peserta lain
                   </span>
                 </div>
               )}
@@ -730,10 +943,10 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                 </div>
                 <button
                   type="submit"
-                  disabled={!manualId.trim() || processingScan || cooldownLeft > 0}
+                  disabled={!manualId.trim()}
                   className="px-4 py-2.5 text-sm font-medium rounded-lg bg-slate-900 dark:bg-emerald-600 hover:bg-slate-800 dark:hover:bg-emerald-500 disabled:opacity-50 text-white transition-colors whitespace-nowrap shrink-0"
                 >
-                  {processingScan ? 'Memproses...' : 'Catat Hadir'}
+                  Catat Hadir
                 </button>
               </div>
             </form>
@@ -743,21 +956,21 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
         {/* Kolom Kanan (5 kolom): Hasil Scan Terakhir + Antrean Kedatangan Terbaru */}
         <div className="lg:col-span-5 space-y-5">
           {/* Kartu Hasil Scan */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+          <div className="bg-white dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-3">
               Status Scan Terakhir
             </h2>
 
             {!lastOutcome ? (
-              <div className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">
+              <div className="py-7 text-center text-sm text-slate-500 dark:text-slate-400">
                 Belum ada scan pada sesi ini. Arahkan QR Code peserta untuk mencatat kehadiran.
               </div>
             ) : lastOutcome.outcome === 'success' ? (
               <div
-                className={`p-4 rounded-lg border ${
+                className={`p-4 rounded-xl border ${
                   lastOutcome.status === 'Hadir'
-                    ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/60'
-                    : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/60'
+                    ? 'bg-emerald-50/80 dark:bg-emerald-950/35 border-emerald-200/80 dark:border-emerald-800/60'
+                    : 'bg-amber-50/80 dark:bg-amber-950/35 border-amber-200/80 dark:border-amber-800/60'
                 }`}
               >
                 <div className="flex items-center gap-2 font-semibold text-sm">
@@ -786,7 +999,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                 </div>
               </div>
             ) : lastOutcome.outcome === 'duplicate' ? (
-              <div className="p-4 rounded-lg border bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-800/60">
+              <div className="p-4 rounded-xl border bg-sky-50/80 dark:bg-sky-950/35 border-sky-200/80 dark:border-sky-800/60">
                 <div className="flex items-center gap-2 font-semibold text-sm text-sky-800 dark:text-sky-200">
                   <AlertCircle className="w-5 h-5 text-sky-600 dark:text-sky-400 shrink-0" />
                   <span>Sudah Absen Pada Sesi Ini</span>
@@ -801,7 +1014,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                 </div>
               </div>
             ) : lastOutcome.outcome === 'inactive' ? (
-              <div className="p-4 rounded-lg border bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/60">
+              <div className="p-4 rounded-xl border bg-rose-50/80 dark:bg-rose-950/35 border-rose-200/80 dark:border-rose-800/60">
                 <div className="flex items-center gap-2 font-semibold text-sm text-rose-800 dark:text-rose-200">
                   <ShieldAlert className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" />
                   <span>Peserta Dinonaktifkan</span>
@@ -811,7 +1024,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                 </p>
               </div>
             ) : lastOutcome.outcome === 'not_found' ? (
-              <div className="p-4 rounded-lg border bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/60">
+              <div className="p-4 rounded-xl border bg-rose-50/80 dark:bg-rose-950/35 border-rose-200/80 dark:border-rose-800/60">
                 <div className="flex items-center gap-2 font-semibold text-sm text-rose-800 dark:text-rose-200">
                   <ShieldAlert className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" />
                   <span>QR Tidak Terdaftar</span>
@@ -821,7 +1034,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                 </p>
               </div>
             ) : (
-              <div className="p-4 rounded-lg border bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/60">
+              <div className="p-4 rounded-xl border bg-rose-50/80 dark:bg-rose-950/35 border-rose-200/80 dark:border-rose-800/60">
                 <div className="flex items-center gap-2 font-semibold text-sm text-rose-800 dark:text-rose-200">
                   <ShieldAlert className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" />
                   <span>Gagal Memproses</span>
@@ -834,7 +1047,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           </div>
 
           {/* Kehadiran Acara Berlangsung */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="bg-white dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
             <div className="space-y-1">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -852,7 +1065,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
 
               {/* Bilah Progres Kehadiran Acara */}
               <div className="pt-2 space-y-1.5">
-                <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
                   <div
                     className="h-full bg-emerald-600 dark:bg-emerald-500 transition-all duration-300"
                     style={{ width: `${attendancePct}%` }}
@@ -926,41 +1139,102 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                     : 'Tidak ada peserta hadir yang cocok dengan pencarian.'}
                 </p>
               ) : (
-                <div className="max-h-[340px] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 pr-1">
-                  {filteredPresent.map((item) => {
-                    const timeStr = item.scanTime
-                      ? formatTimeWib(item.scanTime.toDate())
-                      : 'Memproses';
-                    return (
-                      <div
-                        key={item.id}
-                        className="py-2.5 flex items-center justify-between gap-3 text-sm"
-                      >
-                        <div className="min-w-0">
-                          <div className="font-medium text-slate-900 dark:text-slate-100 truncate">
-                            {item.name}
+                <div className="space-y-2">
+                  {deleteFeedback && (
+                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                      {deleteFeedback}
+                    </p>
+                  )}
+                  <div className="max-h-[340px] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 pr-1">
+                    {filteredPresent.map((item) => {
+                      const timeStr = item.scanTime
+                        ? formatTimeWib(item.scanTime.toDate())
+                        : 'Memproses';
+                      return (
+                        <div
+                          key={item.id}
+                          className="py-2.5 flex items-center justify-between gap-2.5 text-sm"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="font-medium text-slate-900 dark:text-slate-100 truncate">
+                              {item.name}
+                            </div>
+                            <div className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">
+                              {item.employeeId} · {item.department}
+                            </div>
                           </div>
-                          <div className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">
-                            {item.employeeId} · {item.department}
+                          <div className="flex items-center gap-2 shrink-0">
+                            <div className="text-right">
+                              <div
+                                className={`text-xs font-semibold ${
+                                  item.status === 'Hadir'
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : 'text-amber-600 dark:text-amber-400'
+                                }`}
+                              >
+                                {item.status}
+                              </div>
+                              <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                                {timeStr}
+                              </div>
+                            </div>
+
+                            {confirmDeleteId === item.id ? (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={deletingId === item.id}
+                                  onClick={async () => {
+                                    setDeletingId(item.id);
+                                    setDeleteFeedback(null);
+                                    try {
+                                      await deleteAttendanceRecord(item.id);
+                                      recentScansRef.current.delete(item.employeeId);
+                                      setLastOutcome((prev) =>
+                                        prev && prev.employeeId === item.employeeId ? null : prev
+                                      );
+                                      setConfirmDeleteId(null);
+                                      setDeleteFeedback(
+                                        `Kehadiran ${item.name} (${item.employeeId}) dihapus.`
+                                      );
+                                    } catch (err) {
+                                      setDeleteFeedback(
+                                        err instanceof Error
+                                          ? err.message
+                                          : 'Gagal menghapus kehadiran.'
+                                      );
+                                    } finally {
+                                      setDeletingId(null);
+                                    }
+                                  }}
+                                  className="px-2 py-1 text-[11px] font-semibold rounded bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white"
+                                >
+                                  {deletingId === item.id ? '...' : 'Hapus'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={deletingId === item.id}
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="px-1.5 py-1 text-[11px] font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                                >
+                                  Batal
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(item.id)}
+                                title="Hapus kehadiran peserta"
+                                className="p-1.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
                         </div>
-                        <div className="text-right shrink-0">
-                          <div
-                            className={`text-xs font-semibold ${
-                              item.status === 'Hadir'
-                                ? 'text-emerald-600 dark:text-emerald-400'
-                                : 'text-amber-600 dark:text-amber-400'
-                            }`}
-                          >
-                            {item.status}
-                          </div>
-                          <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                            {timeStr}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </div>
               )
             ) : filteredAbsent.length === 0 ? (

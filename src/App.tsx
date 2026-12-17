@@ -190,38 +190,52 @@ function AppShell() {
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
+    <div className="min-h-screen bg-[#f8fafc] dark:bg-[#090d16] text-slate-900 dark:text-slate-100 transition-colors">
       {/* Top Bar Contract: Brand — Nav Links — Primary Action */}
-      <header className="sticky top-0 z-40 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 no-print">
-        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
+      <header className="sticky top-0 z-40 h-15 bg-white/90 dark:bg-[#0f1623]/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 no-print">
+        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-8">
           <button
             type="button"
             onClick={() => setActiveTab('scanner')}
-            className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 font-display"
+            className="inline-flex items-center gap-2.5 text-lg font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 font-display"
           >
-            HadirQR
+            <span className="w-7 h-7 rounded-lg bg-emerald-600 text-white inline-flex items-center justify-center shadow-xs">
+              <QrCode className="w-4 h-4" />
+            </span>
+            <span>HadirQR</span>
           </button>
 
           {user && access.allowed ? (
             <nav
               aria-label="Navigasi Utama"
-              className="hidden md:flex items-center gap-6"
+              className="hidden md:flex items-center h-full gap-7"
             >
-              {navItems.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`inline-flex items-center gap-1.5 py-1.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                    activeTab === item.id
-                      ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
-                      : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                  }`}
-                >
-                  {item.icon}
-                  {item.label}
-                </button>
-              ))}
+              {navItems.map((item) => {
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveTab(item.id)}
+                    className={`relative h-full inline-flex items-center gap-2 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      isActive
+                        ? 'text-slate-950 dark:text-white font-semibold'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    <span className={isActive ? 'text-emerald-600 dark:text-emerald-400' : ''}>
+                      {item.icon}
+                    </span>
+                    <span>{item.label}</span>
+                    {isActive && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute inset-x-0 bottom-0 h-0.5 bg-emerald-600 dark:bg-emerald-400 rounded-full"
+                      />
+                    )}
+                  </button>
+                );
+              })}
             </nav>
           ) : (
             <div className="hidden md:block" />
@@ -232,7 +246,7 @@ function AppShell() {
               type="button"
               onClick={() => setDarkMode((d) => !d)}
               aria-label={darkMode ? 'Aktifkan Mode Terang' : 'Aktifkan Mode Gelap'}
-              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="p-2 rounded-lg border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
             >
               {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
@@ -241,9 +255,9 @@ function AppShell() {
               <button
                 type="button"
                 onClick={() => void handleSignOut()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
               >
-                <LogOut className="w-3.5 h-3.5" />
+                <LogOut className="w-3.5 h-3.5 text-slate-400" />
                 Keluar
               </button>
             ) : (
@@ -251,7 +265,7 @@ function AppShell() {
                 type="button"
                 disabled={signingIn}
                 onClick={() => void handleSignIn()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white transition-colors whitespace-nowrap shrink-0 shadow-xs"
               >
                 <LogIn className="w-3.5 h-3.5" />
                 Masuk
@@ -262,30 +276,33 @@ function AppShell() {
       </header>
 
       {/* Konten Utama */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 pb-20 md:pb-10">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 pb-22 md:pb-12">
         {!authReady || (user && !accessChecked) ? (
           <div className="min-h-[60vh] flex items-center justify-center">
             <div className="text-center space-y-3">
-              <div className="w-8 h-8 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin mx-auto" />
+              <div className="w-7 h-7 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin mx-auto" />
               <p className="text-sm text-slate-500 dark:text-slate-400">
-                Memeriksa sesi Firebase...
+                Memeriksa sesi akun...
               </p>
             </div>
           </div>
         ) : !user ? (
-          <div className="min-h-[70vh] flex items-center justify-center">
-            <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-7 space-y-5">
-              <div className="space-y-2">
-                <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+          <div className="min-h-[72vh] flex items-center justify-center">
+            <div className="max-w-md w-full bg-white dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-8 space-y-6 shadow-[0_8px_30px_rgb(15,23,42,0.04)]">
+              <div className="space-y-2.5">
+                <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/60 dark:border-emerald-800/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                  <QrCode className="w-5 h-5" />
+                </div>
+                <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white text-balance pt-1">
                   Masuk ke Sistem Absensi QR
                 </h1>
                 <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Gunakan akun Google operator atau admin untuk menjalankan scanner kedatangan pintu masuk, mengelola peserta, dan memantau rekap kehadiran harian.
+                  Gunakan akun Google operator atau admin untuk membuka scanner kehadiran, mengelola daftar peserta, dan mencetak laporan acara.
                 </p>
               </div>
 
               {authError && (
-                <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">
+                <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-xs text-rose-700 dark:text-rose-300">
                   {authError}
                 </div>
               )}
@@ -294,7 +311,7 @@ function AppShell() {
                 type="button"
                 disabled={signingIn}
                 onClick={() => void handleSignIn()}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white transition-colors"
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white transition-colors shadow-xs"
               >
                 <LogIn className="w-4 h-4" />
                 {signingIn ? 'Menghubungkan Google...' : 'Masuk dengan Akun Google'}
@@ -303,20 +320,20 @@ function AppShell() {
           </div>
         ) : !access.allowed ? (
           <div className="min-h-[65vh] flex items-center justify-center">
-            <div className="max-w-lg w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
-              <div className="flex items-center gap-2.5 text-amber-600 dark:text-amber-400">
+            <div className="max-w-lg w-full bg-white dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-7 space-y-4 shadow-[0_8px_30px_rgb(15,23,42,0.04)]">
+              <div className="flex items-center gap-3 text-amber-600 dark:text-amber-400">
                 <ShieldAlert className="w-6 h-6 shrink-0" />
                 <h1 className="text-lg font-bold text-slate-900 dark:text-slate-100">
                   Akun Belum Terdaftar Sebagai Operator
                 </h1>
               </div>
               <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                Anda masuk sebagai <span className="font-mono font-semibold">{user.email}</span>. Untuk melindungi data karyawan dan catatan kehadiran, hanya admin (<span className="font-mono">{BOOTSTRAPPED_ADMIN_EMAIL}</span>) atau operator yang terdaftar yang dapat mengakses aplikasi ini.
+                Anda masuk sebagai <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">{user.email}</span>. Untuk melindungi data peserta dan catatan kehadiran, hanya admin (<span className="font-mono">{BOOTSTRAPPED_ADMIN_EMAIL}</span>) atau operator terdaftar yang dapat mengakses aplikasi ini.
               </p>
               <button
                 type="button"
                 onClick={() => void handleSignOut()}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-slate-900 dark:bg-slate-800 text-white hover:bg-slate-800"
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg bg-slate-900 dark:bg-slate-800 text-white hover:bg-slate-800 transition-colors"
               >
                 <LogOut className="w-4 h-4" />
                 Ganti Akun Google
@@ -324,7 +341,7 @@ function AppShell() {
             </div>
           </div>
         ) : (
-          <>
+          <div key={activeTab} className="view-enter">
             {activeTab === 'scanner' && (
               <ScannerView
                 settings={settings}
@@ -383,15 +400,15 @@ function AppShell() {
               settings={settings}
               onClose={() => setEventEditorOpen(false)}
             />
-          </>
+          </div>
         )}
       </main>
 
-      {/* Navigasi Mobile Bawah (tinggi 52px, jauh di bawah batas 15% viewport) */}
+      {/* Navigasi Mobile Bawah */}
       {user && access.allowed && (
         <nav
           aria-label="Navigasi Seluler"
-          className="md:hidden fixed bottom-0 inset-x-0 z-40 h-13 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 grid grid-cols-5 no-print"
+          className="md:hidden fixed bottom-0 inset-x-0 z-40 h-14 bg-white/95 dark:bg-[#0f1623]/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800/80 grid grid-cols-5 no-print"
         >
           {navItems.map((item) => (
             <button

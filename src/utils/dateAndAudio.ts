@@ -177,6 +177,7 @@ export function validateParticipantInput(input: ParticipantInput): string | null
 }
 
 let sharedAudioCtx: AudioContext | null = null;
+let sharedCompressor: DynamicsCompressorNode | null = null;
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -186,11 +187,29 @@ function getAudioContext(): AudioContext | null {
   if (!AudioCtx) return null;
   if (!sharedAudioCtx) {
     sharedAudioCtx = new AudioCtx();
+    sharedCompressor = sharedAudioCtx.createDynamicsCompressor();
+    sharedCompressor.threshold.setValueAtTime(-1, sharedAudioCtx.currentTime);
+    sharedCompressor.knee.setValueAtTime(0, sharedAudioCtx.currentTime);
+    sharedCompressor.ratio.setValueAtTime(20, sharedAudioCtx.currentTime);
+    sharedCompressor.attack.setValueAtTime(0.001, sharedAudioCtx.currentTime);
+    sharedCompressor.release.setValueAtTime(0.08, sharedAudioCtx.currentTime);
+    sharedCompressor.connect(sharedAudioCtx.destination);
   }
   if (sharedAudioCtx.state === 'suspended') {
     void sharedAudioCtx.resume();
   }
   return sharedAudioCtx;
+}
+
+export function unlockFeedbackAudio(): void {
+  try {
+    const ctx = getAudioContext();
+    if (ctx && ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+  } catch {
+    // Abaikan jika browser membatasi audio
+  }
 }
 
 export function playFeedbackTone(
@@ -200,6 +219,7 @@ export function playFeedbackTone(
   if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
     if (type === 'success') navigator.vibrate(70);
     else if (type === 'late') navigator.vibrate([70, 50, 70]);
+    else if (type === 'duplicate') navigator.vibrate([160, 70, 160, 70, 220]);
     else navigator.vibrate([120, 60, 120]);
   }
 
@@ -209,33 +229,62 @@ export function playFeedbackTone(
     const ctx = getAudioContext();
     if (!ctx) return;
 
-    const now = ctx.currentTime;
+    const triggerTones = () => {
+      const now = ctx.currentTime;
+      const targetNode: AudioNode = sharedCompressor ?? ctx.destination;
 
-    const scheduleBeep = (freq: number, startOffset: number, duration: number, gainPeak: number) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + startOffset);
-      gain.gain.setValueAtTime(0.001, now + startOffset);
-      gain.gain.exponentialRampToValueAtTime(gainPeak, now + startOffset + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + startOffset + duration);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + startOffset);
-      osc.stop(now + startOffset + duration + 0.02);
+      const scheduleTone = (
+        freq: number,
+        startOffset: number,
+        duration: number,
+        gainPeak: number,
+        oscType: OscillatorType = 'sine'
+      ) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const t0 = now + startOffset;
+        const holdEnd = t0 + Math.max(0.02, duration * 0.72);
+        const tEnd = t0 + duration;
+
+        osc.type = oscType;
+        osc.frequency.setValueAtTime(freq, t0);
+        gain.gain.setValueAtTime(0.001, t0);
+        gain.gain.linearRampToValueAtTime(gainPeak, t0 + 0.008);
+        gain.gain.setValueAtTime(gainPeak, holdEnd);
+        gain.gain.exponentialRampToValueAtTime(0.001, tEnd);
+
+        osc.connect(gain);
+        gain.connect(targetNode);
+        osc.start(t0);
+        osc.stop(tEnd + 0.02);
+      };
+
+      if (type === 'success') {
+        scheduleTone(880, 0, 0.12, 0.85, 'triangle');
+        scheduleTone(1760, 0, 0.12, 0.3, 'sine');
+        scheduleTone(1174.66, 0.1, 0.18, 0.9, 'triangle');
+        scheduleTone(2349.32, 0.1, 0.18, 0.35, 'sine');
+      } else if (type === 'late') {
+        scheduleTone(659.25, 0, 0.13, 0.85, 'triangle');
+        scheduleTone(523.25, 0.13, 0.2, 0.9, 'triangle');
+      } else if (type === 'duplicate') {
+        // Peringatan scan ganda: buzzer 3 ketukan volume maksimum yang tegas & kontras
+        scheduleTone(622.25, 0, 0.14, 1.0, 'sawtooth');
+        scheduleTone(311.13, 0, 0.14, 0.7, 'square');
+        scheduleTone(466.16, 0.16, 0.14, 1.0, 'sawtooth');
+        scheduleTone(233.08, 0.16, 0.14, 0.7, 'square');
+        scheduleTone(349.23, 0.32, 0.28, 1.0, 'sawtooth');
+        scheduleTone(174.61, 0.32, 0.28, 0.75, 'square');
+      } else {
+        scheduleTone(311.13, 0, 0.25, 0.9, 'sawtooth');
+        scheduleTone(155.56, 0, 0.25, 0.5, 'triangle');
+      }
     };
 
-    if (type === 'success') {
-      scheduleBeep(880, 0, 0.11, 0.14);
-      scheduleBeep(1174.66, 0.09, 0.16, 0.14);
-    } else if (type === 'late') {
-      scheduleBeep(659.25, 0, 0.12, 0.14);
-      scheduleBeep(523.25, 0.13, 0.18, 0.14);
-    } else if (type === 'duplicate') {
-      scheduleBeep(440, 0, 0.1, 0.12);
-      scheduleBeep(440, 0.13, 0.1, 0.12);
+    if (ctx.state === 'running') {
+      triggerTones();
     } else {
-      scheduleBeep(311.13, 0, 0.22, 0.15);
+      void ctx.resume().then(triggerTones).catch(() => {});
     }
   } catch {
     // Abaikan jika browser memblokir audio sebelum interaksi
@@ -607,6 +656,7 @@ export function formatMonthLabel(monthKey: string): string {
 }
 
 export interface MonthlyParticipantRecordDetail {
+  id?: string;
   dateKey: string;
   scanTimeText: string;
   status: AttendanceStatus;
